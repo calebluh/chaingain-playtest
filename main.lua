@@ -1,7 +1,11 @@
+-- main.lua
 package.path = package.path .. ";src/?.lua;src/?/init.lua;?.lua;?/init.lua"
 math.clamp = math.clamp or function(val, min, max)
     return math.max(min, math.min(max, val))
 end
+
+_G.GAME_VERSION = "0.9.0-beta"
+_G.DEV_MODE = false
 
 local StateManager = require("src.states.state_manager")
 local StateMenu = require("src.states.state_menu")
@@ -13,186 +17,124 @@ local SteamManager = require("src.engine.steam_manager")
 local Loc = require("src.engine.loc_manager")
 local BotRunner = require("src.engine.bot_runner")
 
+-- ---- Virtual Resolution ---------------------------------------------------
+-- Every state draws into a 960x540 logical space. The window can be any
+-- size; we scale uniformly and letterbox, and rasterize fonts at the real
+-- pixel scale so text stays crisp at 1080p / 1440p / 4K.
+local BASE_W, BASE_H = 960, 540
+local Screen = { scale = 1, offsetX = 0, offsetY = 0, canvas = nil, font = nil }
+_G.Screen = Screen
+
 local crtShader
-local mainCanvas
 local time = 0
 
 local shakeIntensity = 0
 local shakeDuration = 0
 local shakeTimer = 0
-
 local hitStopTimer = 0
 
+local function rebuildScreen()
+    local winW, winH = love.graphics.getDimensions()
+    local s = math.max(0.25, math.min(winW / BASE_W, winH / BASE_H))
+    Screen.scale = s
+    Screen.offsetX = math.floor((winW - BASE_W * s) / 2 + 0.5)
+    Screen.offsetY = math.floor((winH - BASE_H * s) / 2 + 0.5)
+    _G.RENDER_SCALE = s
+
+    local cw = math.max(1, math.floor(BASE_W * s + 0.5))
+    local ch = math.max(1, math.floor(BASE_H * s + 0.5))
+    if Screen.canvas then pcall(function() Screen.canvas:release() end) end
+    local ok, c = pcall(love.graphics.newCanvas, cw, ch)
+    Screen.canvas = (ok and c) or nil
+
+    -- Default UI font rasterized at the current pixel scale (12 logical px).
+    local okF, f = pcall(love.graphics.newFont, 12, "normal", s)
+    if okF and f then
+        Screen.font = f
+        love.graphics.setFont(f)
+    end
+    if AssetManager.invalidateFonts then AssetManager.invalidateFonts() end
+end
+
+local function toLogical(x, y)
+    return (x - Screen.offsetX) / Screen.scale, (y - Screen.offsetY) / Screen.scale
+end
+
+function _G.applyWindowMode(fullscreen)
+    if not love.window then return end
+    fullscreen = fullscreen and true or false
+    local isFs = love.window.getFullscreen()
+    if fullscreen and not isFs then
+        pcall(love.window.setFullscreen, true, "desktop")
+    elseif (not fullscreen) and isFs then
+        pcall(love.window.setFullscreen, false)
+    end
+    pcall(love.window.setVSync, (_G.CONFIG_VSYNC ~= false) and 1 or 0)
+    rebuildScreen()
+end
+
+local function pickInitialWindowSize()
+    -- Largest 16:9 window that fits comfortably on the desktop.
+    local ok, dw, dh = pcall(love.window.getDesktopDimensions)
+    if not ok or not dw then return end
+    local s = math.min((dw * 0.82) / BASE_W, (dh * 0.82) / BASE_H)
+    local w = math.max(BASE_W, math.floor(BASE_W * s))
+    local h = math.max(BASE_H, math.floor(BASE_H * s))
+    local curW, curH = love.graphics.getDimensions()
+    if math.abs(w - curW) > 8 or math.abs(h - curH) > 8 then
+        pcall(love.window.setMode, w, h, {
+            resizable = true, minwidth = BASE_W, minheight = BASE_H,
+            vsync = (_G.CONFIG_VSYNC ~= false) and 1 or 0, centered = true
+        })
+    end
+end
+
 function love.load(arg)
-    -- Safe Local Environment Asset Copy Block
-    pcall(function()
-        local sourcePath = "C:/Users/caleb/.gemini/antigravity-ide/brain/805280e1-4677-4396-8435-a3d908f93326/icon_1786114119555.png"
-        local destPath = "assets/icon.png"
-        local sf = io.open(sourcePath, "rb")
-        if sf then
-            local df = io.open(destPath, "wb")
-            if df then
-                df:write(sf:read("*all"))
-                df:close()
-            end
-            sf:close()
+    if arg then
+        for i = 1, #arg do
+            local a = tostring(arg[i])
+            if a == "--dev" or a == "dev" then _G.DEV_MODE = true end
         end
-
-        local playerAssets = {
-            { src = "C:/Users/caleb/.gemini/antigravity-ide/brain/70f523a0-7b3d-4dd8-88a0-6de40c012252/player_marcus_vance_pixel_1787069185076.png", dsts = {"assets/players/player_marcus_vance.png", "assets/images/players/player_marcus_vance.png"} },
-            { src = "C:/Users/caleb/.gemini/antigravity-ide/brain/70f523a0-7b3d-4dd8-88a0-6de40c012252/player_jalen_carter_pixel_1787069194670.png", dsts = {"assets/players/player_jalen_carter.png", "assets/images/players/player_jalen_carter.png"} },
-        }
-        if os and os.execute then
-            pcall(os.execute, 'mkdir "assets\\players" 2>nul')
-            pcall(os.execute, 'mkdir "assets\\images\\players" 2>nul')
-        end
-        for _, item in ipairs(playerAssets) do
-            local psf = io.open(item.src, "rb")
-            if psf then
-                local data = psf:read("*all")
-                psf:close()
-                for _, dpath in ipairs(item.dsts) do
-                    local pdf = io.open(dpath, "wb")
-                    if pdf then
-                        pdf:write(data)
-                        pdf:close()
-                    end
-                end
-            end
-        end
-    end)
-
-    if love.window and love.system and love.system.getOS() ~= "Web" and _G.CONFIG_FULLSCREEN then
-        pcall(love.window.setFullscreen, true)
     end
+
     love.window.setTitle("Chain Gain")
-    
-    if love.filesystem and love.filesystem.getInfo and love.filesystem.getInfo("assets/icon.png") then
+    if love.filesystem.getInfo("assets/icon.png") then
         local ok, iconData = pcall(love.image.newImageData, "assets/icon.png")
-        if ok and iconData then
-            love.window.setIcon(iconData)
-        end
+        if ok and iconData then pcall(love.window.setIcon, iconData) end
     end
-    
+
     love.graphics.setDefaultFilter("linear", "linear")
-    love.keyboard.setTextInput(true)
+    love.graphics.setBackgroundColor(0, 0, 0, 1)
+    love.keyboard.setTextInput(false)
     love.keyboard.setKeyRepeat(true)
     math.randomseed(os.time())
-    
+
     AssetManager.init()
     SoundManager.init()
     FxManager.init()
     SaveManager.init()
     Loc.init("en")
-    
+
+    -- Window mode from saved settings
+    if _G.CONFIG_FULLSCREEN then
+        _G.applyWindowMode(true)
+    else
+        pickInitialWindowSize()
+        _G.applyWindowMode(false)
+    end
+
     local isHeadless = false
     if arg then
         for i = 1, #arg do
             if tostring(arg[i]):find("headless") then isHeadless = true end
         end
     end
-    
     if isHeadless then
-        local FranchiseTeams = require("src.data.franchise_teams")
-        local archetypes = {
-            { id = "west_coast", name = "West Coast" },
-            { id = "air_coryell", name = "Air Coryell" },
-            { id = "erhardt_perkins", name = "Erhardt-Perkins" },
-            { id = "spread", name = "Spread" }
-        }
-        local stakes = { "white", "red", "gold", "obsidian" }
-        
-        print("\n=== STARTING FULL MATRIX HEADLESS SIMULATION ===")
-        local totalCombos = #FranchiseTeams * #archetypes * #stakes
-        local currentCombo = 0
-        local globalStats = { runs = 0, wins = 0, losses = 0, fieldGoals = 0, fumbles = 0, interceptions = 0, trueTurnovers = 0 }
-        local dimTeams = {}
-        local dimSchemes = {}
-        local dimStakes = {}
-        
-        for _, team in ipairs(FranchiseTeams) do
-            dimTeams[team.id] = { runs = 0, wins = 0, losses = 0, fieldGoals = 0, fumbles = 0, interceptions = 0, trueTurnovers = 0 }
-            for _, arch in ipairs(archetypes) do
-                if not dimSchemes[arch.id] then
-                    dimSchemes[arch.id] = { runs = 0, wins = 0, losses = 0, fieldGoals = 0, fumbles = 0, interceptions = 0, trueTurnovers = 0 }
-                end
-                for _, stake in ipairs(stakes) do
-                    if not dimStakes[stake] then
-                        dimStakes[stake] = { runs = 0, wins = 0, losses = 0, fieldGoals = 0, fumbles = 0, interceptions = 0, trueTurnovers = 0 }
-                    end
-                    
-                    currentCombo = currentCombo + 1
-                    BotRunner.testConfig = { team = team, archetype = arch, stakeTier = stake }
-                    
-                    local runsToSim = 10
-                    local summary = BotRunner.runHeadlessSimulation(runsToSim)
-                    
-                    -- Aggregate Global
-                    globalStats.runs = globalStats.runs + summary.totalRuns
-                    globalStats.wins = globalStats.wins + summary.wins
-                    globalStats.losses = globalStats.losses + summary.losses
-                    globalStats.fieldGoals = globalStats.fieldGoals + (summary.fieldGoals or 0)
-                    globalStats.fumbles = globalStats.fumbles + (summary.fumbles or 0)
-                    globalStats.interceptions = globalStats.interceptions + (summary.interceptions or 0)
-                    globalStats.trueTurnovers = globalStats.trueTurnovers + (summary.trueTurnovers or 0)
-                    
-                    -- Aggregate Team
-                    dimTeams[team.id].runs = dimTeams[team.id].runs + summary.totalRuns
-                    dimTeams[team.id].wins = dimTeams[team.id].wins + summary.wins
-                    dimTeams[team.id].losses = dimTeams[team.id].losses + summary.losses
-                    dimTeams[team.id].fieldGoals = dimTeams[team.id].fieldGoals + (summary.fieldGoals or 0)
-                    dimTeams[team.id].fumbles = dimTeams[team.id].fumbles + (summary.fumbles or 0)
-                    dimTeams[team.id].interceptions = dimTeams[team.id].interceptions + (summary.interceptions or 0)
-                    dimTeams[team.id].trueTurnovers = dimTeams[team.id].trueTurnovers + (summary.trueTurnovers or 0)
-                    
-                    -- Aggregate Scheme
-                    dimSchemes[arch.id].runs = dimSchemes[arch.id].runs + summary.totalRuns
-                    dimSchemes[arch.id].wins = dimSchemes[arch.id].wins + summary.wins
-                    dimSchemes[arch.id].losses = dimSchemes[arch.id].losses + summary.losses
-                    dimSchemes[arch.id].fieldGoals = dimSchemes[arch.id].fieldGoals + (summary.fieldGoals or 0)
-                    dimSchemes[arch.id].fumbles = dimSchemes[arch.id].fumbles + (summary.fumbles or 0)
-                    dimSchemes[arch.id].interceptions = dimSchemes[arch.id].interceptions + (summary.interceptions or 0)
-                    dimSchemes[arch.id].trueTurnovers = dimSchemes[arch.id].trueTurnovers + (summary.trueTurnovers or 0)
-                    
-                    -- Aggregate Stake
-                    dimStakes[stake].runs = dimStakes[stake].runs + summary.totalRuns
-                    dimStakes[stake].wins = dimStakes[stake].wins + summary.wins
-                    dimStakes[stake].losses = dimStakes[stake].losses + summary.losses
-                    dimStakes[stake].fieldGoals = dimStakes[stake].fieldGoals + (summary.fieldGoals or 0)
-                    dimStakes[stake].fumbles = dimStakes[stake].fumbles + (summary.fumbles or 0)
-                    dimStakes[stake].interceptions = dimStakes[stake].interceptions + (summary.interceptions or 0)
-                    dimStakes[stake].trueTurnovers = dimStakes[stake].trueTurnovers + (summary.trueTurnovers or 0)
-                end
-            end
-        end
-        
-        local winRate = math.floor((globalStats.wins / math.max(1, globalStats.runs)) * 100)
-        local trueTurnoverRate = math.floor((globalStats.trueTurnovers / math.max(1, globalStats.runs)) * 100)
-        
-        local fullOutput = {
-            global = globalStats,
-            teams = dimTeams,
-            schemes = dimSchemes,
-            stakes = dimStakes
-        }
-        
-        local SaveManager = require("src.engine.save_manager")
-        SaveManager.writeTelemetryLog("playtest_summary.json", fullOutput)
-        
-        print("\n--- MATRIX TELEMETRY RESULTS ---")
-        print(string.format("Tested %d Combinations (%d Total Runs)", totalCombos, globalStats.runs))
-        print("Touchdowns (Wins): " .. globalStats.wins)
-        print("Field Goals: " .. globalStats.fieldGoals)
-        print("Turnovers on Downs: " .. (globalStats.losses - globalStats.trueTurnovers))
-        print("Fumbles/Picks: " .. (globalStats.fumbles + globalStats.interceptions))
-        print("True Turnovers (Lost Drive): " .. globalStats.trueTurnovers)
-        print("Overall Touchdown Rate: " .. winRate .. "%")
-        print("True Turnover Rate: " .. trueTurnoverRate .. "%")
-        print("==================================\n")
+        require("src.engine.headless_matrix").run()
         love.event.quit()
         return
     end
-    
+
     if love.filesystem.getInfo("src/shaders/crt_shader.glsl") then
         local ok, shaderCode = pcall(love.filesystem.read, "src/shaders/crt_shader.glsl")
         if ok and shaderCode then
@@ -200,20 +142,19 @@ function love.load(arg)
             if shaderOk then crtShader = compiledShader end
         end
     end
-    
-    if love.graphics and love.graphics.newCanvas then
-        local ok, c = pcall(love.graphics.newCanvas, 960, 540)
-        if ok and c then mainCanvas = c end
+
+    -- All hover/click code reads love.mouse.getPosition(); map it into logical space once here.
+    local rawGetPosition = love.mouse.getPosition
+    love.mouse.getPosition = function()
+        local mx, my = rawGetPosition()
+        return toLogical(mx, my)
     end
 
-    local oldGetPosition = love.mouse.getPosition
-    love.mouse.getPosition = function()
-        local winW, winH = love.graphics.getDimensions()
-        local mx, my = oldGetPosition()
-        return mx / (winW / 960), my / (winH / 540)
-    end
-    
     StateManager.init(StateMenu)
+end
+
+function love.resize(w, h)
+    rebuildScreen()
 end
 
 function _G.triggerScreenShake(intensity, duration)
@@ -227,133 +168,136 @@ function _G.triggerHitStop(duration)
 end
 
 function love.update(dt)
+    dt = math.min(dt, 1 / 15) -- never let a hitch teleport animations
     time = time + dt
-    if crtShader and crtShader:hasUniform("time") then
-        crtShader:send("time", time)
-    end
-    if crtShader and crtShader:hasUniform("screen_size") then
-        crtShader:send("screen_size", {960, 540})
-    end
-    if crtShader and crtShader:hasUniform("shake_intensity") then
-        local currentShake = 0
-        if shakeTimer > 0 then
-            local progress = shakeTimer / shakeDuration
-            currentShake = shakeIntensity * progress
+    if crtShader then
+        if crtShader:hasUniform("time") then crtShader:send("time", time) end
+        if crtShader:hasUniform("screen_size") then
+            local cw, ch = BASE_W, BASE_H
+            if Screen.canvas then cw, ch = Screen.canvas:getDimensions() end
+            crtShader:send("screen_size", { cw, ch })
         end
-        crtShader:send("shake_intensity", currentShake)
+        if crtShader:hasUniform("shake_intensity") then
+            local currentShake = 0
+            if shakeTimer > 0 and shakeDuration > 0 then
+                currentShake = shakeIntensity * (shakeTimer / shakeDuration)
+            end
+            crtShader:send("shake_intensity", currentShake)
+        end
     end
-    
-    if shakeTimer > 0 then
-        shakeTimer = shakeTimer - dt
-    end
-    
+
+    if shakeTimer > 0 then shakeTimer = shakeTimer - dt end
+
     if hitStopTimer > 0 then
         hitStopTimer = hitStopTimer - dt
-        -- Allow sound to play, but halt game logic
-        return
+        return -- freeze game logic for impact
     end
-    
+
     SteamManager.update()
     FxManager.update(dt)
-    BotRunner.updateVisualAutoPlay(dt)
+    if _G.DEV_MODE then BotRunner.updateVisualAutoPlay(dt) end
     StateManager.update(dt)
 end
 
 function love.draw()
+    if Screen.font then love.graphics.setFont(Screen.font) end
     love.graphics.setColor(1, 1, 1, 1)
-    if mainCanvas then
-        love.graphics.setCanvas(mainCanvas)
+
+    if Screen.canvas then
+        love.graphics.setCanvas(Screen.canvas)
         love.graphics.clear(0.06, 0.08, 0.12, 1)
     end
-    
+
     love.graphics.push()
-    if not mainCanvas then
-        local winW, winH = love.graphics.getDimensions()
-        love.graphics.scale(winW / 960, winH / 540)
+    if Screen.canvas then
+        love.graphics.scale(Screen.scale, Screen.scale)
+    else
+        love.graphics.translate(Screen.offsetX, Screen.offsetY)
+        love.graphics.scale(Screen.scale, Screen.scale)
     end
-    
-    if shakeTimer > 0 then
-        local progress = shakeTimer / shakeDuration
-        local currentShake = shakeIntensity * progress
-        local dx = (math.random() * 2 - 1) * currentShake
-        local dy = (math.random() * 2 - 1) * currentShake
-        love.graphics.translate(dx, dy)
+
+    if shakeTimer > 0 and shakeDuration > 0 then
+        local currentShake = shakeIntensity * (shakeTimer / shakeDuration)
+        love.graphics.translate((math.random() * 2 - 1) * currentShake, (math.random() * 2 - 1) * currentShake)
     end
-    
+
     StateManager.draw()
     FxManager.draw()
-    
-    if BotRunner and BotRunner.visualAutoPlay then
+
+    if _G.DEV_MODE and BotRunner.visualAutoPlay then
         love.graphics.setColor(1, 0.2, 0.2, 0.85)
         love.graphics.rectangle("fill", 300, 10, 360, 30, 6, 6)
         love.graphics.setColor(1, 1, 1, 1)
-        love.graphics.printf("🤖 VISUAL AUTO-PLAYTEST MODE [F9]", 300, 18, 360, "center")
+        love.graphics.printf("[DEV] VISUAL AUTO-PLAYTEST MODE [F9]", 300, 18, 360, "center")
     end
-    
+
     love.graphics.pop()
-    
-    if mainCanvas then
+
+    if Screen.canvas then
         love.graphics.setCanvas()
-        
+        love.graphics.clear(0, 0, 0, 1) -- letterbox bars
         love.graphics.setColor(1, 1, 1, 1)
-        if _G.CONFIG_ENABLE_CRT and crtShader then
-            love.graphics.setShader(crtShader)
-        end
-        local winW, winH = love.graphics.getDimensions()
-        love.graphics.draw(mainCanvas, 0, 0, 0, winW / 960, winH / 540)
+        if _G.CONFIG_ENABLE_CRT and crtShader then love.graphics.setShader(crtShader) end
+        love.graphics.draw(Screen.canvas, Screen.offsetX, Screen.offsetY)
         love.graphics.setShader()
     end
-    
+
     if _G.CONFIG_SHOW_FPS then
         love.graphics.setColor(0, 1, 0.4, 0.95)
-        love.graphics.print("FPS: " .. love.timer.getFPS(), 15, 15, 0, 1.5, 1.5)
+        love.graphics.print("FPS: " .. love.timer.getFPS(), 10, 8)
     end
 end
 
 function love.focus(f)
     if _G.CONFIG_MUTE_ON_FOCUS_LOST then
-        if f then
-            love.audio.setVolume(1.0)
-        else
-            love.audio.setVolume(0.0)
-        end
+        love.audio.setVolume(f and 1.0 or 0.0)
+    end
+end
+
+local function toggleFullscreen()
+    _G.CONFIG_FULLSCREEN = not _G.CONFIG_FULLSCREEN
+    _G.applyWindowMode(_G.CONFIG_FULLSCREEN)
+    if SaveManager.data and SaveManager.data.settings then
+        SaveManager.data.settings.fullscreen = _G.CONFIG_FULLSCREEN
+        SaveManager.save()
     end
 end
 
 function love.keypressed(key)
-    if key == "f9" then
+    if key == "f11" or (key == "return" and (love.keyboard.isDown("lalt") or love.keyboard.isDown("ralt"))) then
+        toggleFullscreen()
+        return
+    end
+    if _G.DEV_MODE and key == "f9" then
         BotRunner.visualAutoPlay = not BotRunner.visualAutoPlay
         SoundManager.playSFX("coin")
-        print("[BOT] Visual Auto-Play toggled: " .. tostring(BotRunner.visualAutoPlay))
         return
     end
     StateManager.keypressed(key)
 end
 
 function love.textinput(t)
-    if StateManager.textinput then
-        StateManager.textinput(t)
-    end
+    StateManager.textinput(t)
 end
 
 function love.mousepressed(x, y, button, istouch, presses)
-    local winW, winH = love.graphics.getDimensions()
-    StateManager.mousepressed(x / (winW / 960), y / (winH / 540), button, istouch, presses)
+    local lx, ly = toLogical(x, y)
+    StateManager.mousepressed(lx, ly, button, istouch, presses)
 end
 
 function love.mousereleased(x, y, button, istouch, presses)
-    if StateManager.mousereleased then
-        local winW, winH = love.graphics.getDimensions()
-        StateManager.mousereleased(x / (winW / 960), y / (winH / 540), button, istouch, presses)
-    end
+    local lx, ly = toLogical(x, y)
+    StateManager.mousereleased(lx, ly, button, istouch, presses)
 end
 
 function love.touchpressed(id, x, y, dx, dy, pressure)
-    love.mousepressed(x * 960, y * 540, 1, true, 1)
+    local lx, ly = toLogical(x, y)
+    StateManager.mousepressed(lx, ly, 1, true, 1)
 end
 
 function love.touchreleased(id, x, y, dx, dy, pressure)
-    love.mousereleased(x * 960, y * 540, 1, true, 1)
+    local lx, ly = toLogical(x, y)
+    StateManager.mousereleased(lx, ly, 1, true, 1)
 end
 
 function love.wheelmoved(x, y)
@@ -365,14 +309,16 @@ function love.gamepadpressed(joystick, button)
     elseif button == "dpright" then StateManager.keypressed("right")
     elseif button == "dpup" then StateManager.keypressed("up")
     elseif button == "dpdown" then StateManager.keypressed("down")
-    elseif button == "a" then StateManager.keypressed("space")
+    elseif button == "a" then StateManager.keypressed("return")
     elseif button == "b" then StateManager.keypressed("escape")
     elseif button == "x" then StateManager.keypressed("1")
     elseif button == "y" then StateManager.keypressed("q")
+    elseif button == "start" then StateManager.keypressed("escape")
     end
 end
 
 function love.quit()
+    pcall(SaveManager.save)
     SteamManager.shutdown()
 end
 

@@ -39,6 +39,7 @@ function FxManager.addFloatingText(text, x, y, r, g, b, scale)
         scaleTarget = scale or 1.5,
         scale = 0.1,
         scaleVelocity = 0,
+        age = 0,
         alpha = 1.0,
         life = 1.2
     })
@@ -69,7 +70,11 @@ function FxManager.update(dt, weatherType)
         local ft = floatingTexts[i]
         ft.life = ft.life - dt
         ft.y = ft.y + ft.vy * dt
-        ft.scale, ft.scaleVelocity = PhysicsUtils.spring(ft.scale, ft.scaleTarget, ft.scaleVelocity, dt, 5, 0.4, 0)
+        ft.age = (ft.age or 0) + dt
+        -- quick pop-in with a small, bounded overshoot (never negative, never huge)
+        local grow = math.min(1, ft.age * 12)
+        local pop = 1 + 0.25 * math.exp(-ft.age * 7) * math.cos(ft.age * 16)
+        ft.scale = ft.scaleTarget * grow * pop
         ft.alpha = math.max(0, ft.life / 1.2)
         if ft.life <= 0 then
             table.remove(floatingTexts, i)

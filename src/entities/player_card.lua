@@ -99,6 +99,7 @@ function PlayerCard.new(name, position, rarity, multBonus, chipBonus, edition)
     self.flipProgress = 0
     self.jumpY = 0
     self.equippedBadges = {}
+    self.maxBadges = 2
     
     local hairStyles = {"none", "short", "dreads", "mullet", "afro", "braids"}
     local visors = {"clear", "clear", "dark", "iridescent", "gold_mirror"}
@@ -142,12 +143,14 @@ function PlayerCard:trainPlayer()
 end
 
 function PlayerCard:equipBadge(badgeObj)
-    if #self.equippedBadges < self.maxBadges then
+    self.equippedBadges = self.equippedBadges or {}
+    if #self.equippedBadges < (self.maxBadges or 2) then
         table.insert(self.equippedBadges, badgeObj)
         return true
     end
     return false
 end
+PlayerCard.addEquippedBadge = PlayerCard.equipBadge
 
 function PlayerCard:update(dt)
     local targetFlip = self.isFlipped and 1 or 0
@@ -180,6 +183,11 @@ function PlayerCard:evaluatePlay(playCard, gameStateData)
 
     if self.isMyPlayer then
         local MyPlayerProfile = require("src.data.myplayer_profile")
+        -- Archetype Skill Tree drills
+        local SkillTree = require("src.data.skill_tree_nodes")
+        local treeChips, treeMult = SkillTree.getBonuses(MyPlayerProfile.unlockedNodes, playCard, gameStateData)
+        activeChips = activeChips + treeChips
+        activeMult = activeMult + treeMult
         if MyPlayerProfile.hasNode("pass_1") and playCard and playCard.type == "Short Pass" then
             activeChips = activeChips + 2
         end

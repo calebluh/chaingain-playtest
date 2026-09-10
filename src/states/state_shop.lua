@@ -163,13 +163,13 @@ function StateShop:draw()
 
     -- Active Roster Display Bar
     love.graphics.setColor(C_SLATE_CONTAINER)
-    love.graphics.rectangle("fill", 30, 335, 900, 130, 8, 8)
+    love.graphics.rectangle("fill", 30, 335, 900, 140, 8, 8)
     love.graphics.setColor(C_NEON_BORDER)
     love.graphics.setLineWidth(2)
-    love.graphics.rectangle("line", 30, 335, 900, 130, 8, 8)
+    love.graphics.rectangle("line", 30, 335, 900, 140, 8, 8)
     love.graphics.setLineWidth(1)
     
-    local rosterTitle = "ACTIVE ROSTER (Click card to Release for +$3 Cap Space)"
+    local rosterTitle = "ACTIVE ROSTER  -  click a card to release it for +$3  |  right-click to flip"
     if self.pendingEquipment then
         rosterTitle = "CLICK A ROSTER CARD TO ATTACH: " .. self.pendingEquipment.name
     elseif self.pendingTraining then
@@ -195,9 +195,13 @@ function StateShop:draw()
                     end
                     
                     if player then
-                        CardRender.drawPlayerCard(rx + 55, ry + 40, player, isHoverRoster, love.timer.getDelta())
-                        if _G.GAME_MODE == "roguelite" and slotIdx == 0 then
-                            drawShadowText("[LOCKED]", rx + 15, ry + 80, 1, 0.3, 0.3, 0.75)
+                        love.graphics.push()
+                        love.graphics.translate(rx + 55, ry + 52)
+                        love.graphics.scale(0.82, 0.82)
+                        CardRender.drawPlayerCard(0, 0, player, isHoverRoster, love.timer.getDelta())
+                        love.graphics.pop()
+                        if player.isMyPlayer then
+                            drawShadowText("[YOU]", rx + 5, ry + 98, 1, 0.84, 0.0, 0.7, "center", 100)
                         end
                     else
                         love.graphics.setColor(0.08, 0.1, 0.14, 0.8)
@@ -279,8 +283,8 @@ function StateShop:mousepressed(x, y, button, istouch, presses)
                                 self.shopMessage = "Trained " .. player.name .. "! Now " .. player.overall .. " OVR!"
                                 self.pendingTraining = false
                             else
-                                if _G.GAME_MODE == "roguelite" and slotIdx == 0 then
-                                    self.shopMessage = "MyPlayer card is locked and cannot be released!"
+                                if player.isMyPlayer then
+                                    self.shopMessage = "You can't release your own career player!"
                                     SoundManager.playSFX("click")
                                 else
                                     local removed = table.remove(posData.cards, i)

@@ -1,0 +1,15 @@
+"DepotBuild"
+{
+	"DepotID" "YOUR_DEPOT_ID"
+	"ContentRoot" "..\steam_build\content\windows\"
+
+	"FileMapping"
+	{
+		"LocalPath" "*"
+		"DepotPath" "."
+		"Recursive" "1"
+	}
+
+	"FileExclusion" "*.pdb"
+	"FileExclusion" "steam_appid.txt"
+}

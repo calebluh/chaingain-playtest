@@ -1,5 +1,5 @@
 -- src/states/state_event.lua
-local StateManager = require("src.engine.state_manager")
+local StateManager = require("src.states.state_manager")
 local SoundManager = require("src.engine.sound_manager")
 local GameStateData = require("src.engine.game_state")
 local FxManager = require("src.engine.fx_manager")
@@ -12,11 +12,19 @@ local EVENTS = {
         title = "Trade Deadline Offer",
         desc = "A rival team wants to trade for your starting QB.",
         optionA = { label = "Accept Trade: +$20 Cap Cash, lose QB", action = function()
-            GameStateData.capCash = GameStateData.capCash + 20
-            if GameStateData.rosterSlots.QB.cards[1] then
-                GameStateData.rosterSlots.QB.cards[1] = nil
+            local qbSlot = GameStateData.rosterSlots and GameStateData.rosterSlots.QB
+            local tradeIdx = nil
+            if qbSlot then
+                for i, c in ipairs(qbSlot.cards) do
+                    if not c.isMyPlayer then tradeIdx = i; break end
+                end
             end
-            return "Trade Accepted! +$20 Cap Cash, QB traded away."
+            if not tradeIdx then
+                return "The other team backed out. No trade made."
+            end
+            local traded = table.remove(qbSlot.cards, tradeIdx)
+            GameStateData.capCash = GameStateData.capCash + 20
+            return "Trade Accepted! +$20 Cap Cash, " .. (traded.name or "QB") .. " traded away."
         end},
         optionB = { label = "Decline: Keep your QB", action = function()
             return "You hung up the phone. Chemistry improved!"
@@ -30,7 +38,7 @@ local EVENTS = {
             return "You defended the team. Respect earned, but fined $5."
         end},
         optionB = { label = "Throw under bus: +1 Audible, Team Morale down", action = function()
-            GameStateData.audiblesRemaining = GameStateData.audiblesRemaining + 1
+            GameStateData.audiblesRemaining = (GameStateData.audiblesRemaining or 0) + 1
             return "Threw the defense under the bus. +1 Audible gained."
         end}
     },
@@ -135,7 +143,7 @@ function StateEvent:mousepressed(x, y, button)
 end
 
 function StateEvent:keypressed(key)
-    if key == "escape" and self.resultMessage then
+    if (key == "escape" or key == "return" or key == "space") and self.resultMessage then
         local StateGame = require("src.states.state_game")
         StateManager.switch(StateGame)
     end

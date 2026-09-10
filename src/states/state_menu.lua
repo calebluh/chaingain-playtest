@@ -40,38 +40,49 @@ local function drawShadowText(text, x, y, r, g, b, scale, align, limit)
     end
 end
 
-local function drawChunkyPillButton(btn)
-    local hover = checkHover(btn.x, btn.y, btn.w, btn.h)
-    
+local function drawChunkyPillButton(btn, isSelected)
+    local hover = checkHover(btn.x, btn.y, btn.w, btn.h) or isSelected
+
     if hover and not btn.wasHovered then
         SoundManager.playSFX("click", 1.1)
     end
     btn.wasHovered = hover
-    
+
     local drawX, drawY, drawW, drawH = btn.x, btn.y, btn.w, btn.h
-    local txtScale = 1.1
-    
+    local txtScale = 1.05
+
     if hover then
         drawX = drawX - math.floor(btn.w * 0.025)
         drawY = drawY - math.floor(btn.h * 0.025)
         drawW = math.floor(drawW * 1.05)
         drawH = math.floor(drawH * 1.05)
-        txtScale = 1.15
-        love.graphics.setColor(1, 1, 1, 1)
-    else
-        love.graphics.setColor(0.9, 0.9, 0.9, 1)
+        txtScale = 1.1
     end
-    
+
+    -- Auto-fit long labels
+    local font = love.graphics.getFont()
+    local textW = font:getWidth(btn.name) * txtScale
+    if textW > drawW - 10 then
+        txtScale = txtScale * ((drawW - 10) / textW)
+    end
+
     love.graphics.setColor(0.06, 0.08, 0.12, 1)
     love.graphics.rectangle("fill", drawX, drawY + 4, drawW, drawH, 8, 8)
-    
+
     love.graphics.setColor(btn.color)
     love.graphics.rectangle("fill", drawX, drawY, drawW, drawH, 8, 8)
-    
+
     love.graphics.setColor(1, 1, 1, 0.15)
     love.graphics.rectangle("fill", drawX, drawY, drawW, drawH * 0.4, 8, 8)
-    
-    drawShadowText(btn.name, drawX, drawY + (drawH/2) - 10, 1, 1, 1, txtScale, "center", drawW)
+
+    if isSelected then
+        love.graphics.setColor(1, 1, 1, 0.9)
+        love.graphics.setLineWidth(2)
+        love.graphics.rectangle("line", drawX - 2, drawY - 2, drawW + 4, drawH + 4, 9, 9)
+        love.graphics.setLineWidth(1)
+    end
+
+    drawShadowText(btn.name, drawX, drawY + (drawH/2) - 8, 1, 1, 1, txtScale, "center", drawW)
 end
 
 function StateMenu:enter()
@@ -85,21 +96,31 @@ function StateMenu:enter()
 end
 
 function StateMenu:rebuildButtons()
-    self.buttons = {}
+    local defs = {}
     if self.hasSaveRun then
-        table.insert(self.buttons, { id = "CONTINUE", name = "CONTINUE", color = C_GOLD, x = 20, y = 440, w = 135, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "PLAY", name = Loc.get("PLAY_NOW"), color = C_BLUE, x = 165, y = 440, w = 135, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "CAREER", name = Loc.get("MYPLAYER"), color = C_BLUE, x = 310, y = 440, w = 135, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "COLLECTION", name = "GALLERY", color = C_GREEN, x = 455, y = 440, w = 135, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "HOF", name = "TROPHIES", color = C_GOLD, x = 600, y = 440, w = 135, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "OPTIONS", name = Loc.get("OPTIONS"), color = C_CYAN, x = 745, y = 440, w = 195, h = 50, wasHovered = false })
-    else
-        table.insert(self.buttons, { id = "PLAY", name = Loc.get("PLAY_NOW"), color = C_BLUE, x = 30, y = 440, w = 165, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "CAREER", name = Loc.get("MYPLAYER"), color = C_BLUE, x = 210, y = 440, w = 165, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "COLLECTION", name = "GALLERY", color = C_GREEN, x = 390, y = 440, w = 165, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "HOF", name = "TROPHIES", color = C_GOLD, x = 570, y = 440, w = 165, h = 50, wasHovered = false })
-        table.insert(self.buttons, { id = "OPTIONS", name = Loc.get("OPTIONS"), color = C_CYAN, x = 750, y = 440, w = 180, h = 50, wasHovered = false })
+        table.insert(defs, { id = "CONTINUE", name = "CONTINUE", color = C_GOLD })
     end
+    table.insert(defs, { id = "PLAY", name = Loc.get("PLAY_NOW"), color = C_BLUE })
+    table.insert(defs, { id = "CAREER", name = Loc.get("MYPLAYER"), color = C_BLUE })
+    table.insert(defs, { id = "COLLECTION", name = "GALLERY", color = C_GREEN })
+    table.insert(defs, { id = "HOF", name = "TROPHIES", color = C_GOLD })
+    table.insert(defs, { id = "OPTIONS", name = Loc.get("OPTIONS"), color = C_CYAN })
+    table.insert(defs, { id = "QUIT", name = "QUIT", color = C_RED })
+
+    local n = #defs
+    local gap = 10
+    local totalW = 920
+    local w = math.floor((totalW - gap * (n - 1)) / n)
+    self.buttons = {}
+    for i, d in ipairs(defs) do
+        d.x = 20 + (i - 1) * (w + gap)
+        d.y = 440
+        d.w = w
+        d.h = 50
+        d.wasHovered = false
+        table.insert(self.buttons, d)
+    end
+    self.selectedBtn = math.min(self.selectedBtn or 1, #self.buttons)
 end
 
 function StateMenu:exit()
@@ -145,70 +166,92 @@ function StateMenu:draw()
 
     local hs = SaveManager.data.highScoreYards or 0
     local td = SaveManager.data.totalTouchdowns or 0
-    drawShadowText(string.format("ACTIVE PROFILE: %s | HIGH SCORE: %d YDS | TDS: %d", SaveManager.data.profileName or "Profile 1", hs, td), 480 - 300, 215, 0.8, 0.8, 0.8, 1.1, "center", 600)
-    
-    for _, btn in ipairs(self.buttons) do
-        drawChunkyPillButton(btn)
+    local rings = SaveManager.data.superBowlRings or 0
+    drawShadowText(string.format("BEST DRIVE: %d YDS   |   CAREER TDS: %d   |   RINGS: %d", hs, td, rings), 480 - 300, 340, 0.8, 0.8, 0.8, 1.0, "center", 600)
+    if self.hasSaveRun then
+        drawShadowText("A run is in progress - press CONTINUE to pick it up where you left off.", 480 - 300, 365, 1.0, 0.84, 0.0, 0.85, "center", 600)
+    end
+
+    -- Keyboard / gamepad hint + version tag
+    drawShadowText("Arrow keys + ENTER to navigate   |   F11 toggles fullscreen", 20, 512, 0.5, 0.55, 0.65, 0.75)
+    drawShadowText("v" .. tostring(_G.GAME_VERSION or "dev"), 0, 512, 0.5, 0.55, 0.65, 0.75, "right", 940)
+
+    local mx, my = love.mouse.getPosition()
+    for i, btn in ipairs(self.buttons) do
+        if checkHover(btn.x, btn.y, btn.w, btn.h) then self.selectedBtn = i end
+    end
+    for i, btn in ipairs(self.buttons) do
+        drawChunkyPillButton(btn, i == self.selectedBtn and not checkHover(btn.x, btn.y, btn.w, btn.h))
+    end
+end
+
+function StateMenu:activate(id)
+    SoundManager.playSFX("click")
+    if id == "PROFILE" then
+        local nextIdx = (SaveManager.activeProfileIndex % 5) + 1
+        SaveManager.switchProfile(nextIdx)
+        self.hasSaveRun = SaveManager.hasActiveRun()
+        self:rebuildButtons()
+    elseif id == "CONTINUE" then
+        local ok = SaveManager.loadActiveRunIntoState(GameStateData)
+        if ok then
+            if GameStateData.inShop then
+                local StateShop = require("src.states.state_shop")
+                StateManager.switch(StateShop)
+            else
+                DeckManager.drawHand()
+                local StateGame = require("src.states.state_game")
+                StateManager.switch(StateGame)
+            end
+        else
+            SaveManager.clearActiveRun()
+            self.hasSaveRun = false
+            self:rebuildButtons()
+        end
+    elseif id == "OPTIONS" then
+        local PauseOverlay = require("src.ui.pause_overlay")
+        StateManager.openOverlay(PauseOverlay)
+    elseif id == "COLLECTION" then
+        local StateCollections = require("src.states.state_collections")
+        StateManager.switch(StateCollections)
+    elseif id == "HOF" then
+        local StateHallOfFame = require("src.states.state_hall_of_fame")
+        StateManager.switch(StateHallOfFame)
+    elseif id == "PLAY" then
+        local StateModeSelect = require("src.states.state_mode_select")
+        StateManager.switch(StateModeSelect)
+    elseif id == "CAREER" then
+        local StateMyPlayer = require("src.states.state_myplayer")
+        StateManager.switch(StateMyPlayer)
+    elseif id == "QUIT" then
+        love.event.quit()
     end
 end
 
 function StateMenu:mousepressed(x, y, button, istouch, presses)
     if button == 1 then
-        SoundManager.playSFX("click")
-        print(string.format("[DEBUG] StateMenu.mousepressed received: x=%s y=%s button=%s", tostring(x), tostring(y), tostring(button)))
-
-        
         for _, btn in ipairs(self.buttons) do
             if checkHover(btn.x, btn.y, btn.w, btn.h) then
-                if btn.id == "PROFILE" then
-                    local nextIdx = (SaveManager.activeProfileIndex % 5) + 1
-                    SaveManager.switchProfile(nextIdx)
-                    self.hasSaveRun = SaveManager.hasActiveRun()
-                    self:rebuildButtons()
-                elseif btn.id == "CONTINUE" then
-                    local ok = SaveManager.loadActiveRunIntoState(GameStateData)
-                    if ok then
-                        if GameStateData.inShop then
-                            local StateShop = require("src.states.state_shop")
-                            StateManager.switch(StateShop)
-                        else
-                            DeckManager.drawHand()
-                            local StateGame = require("src.states.state_game")
-                            StateManager.switch(StateGame)
-                        end
-                    end
-                elseif btn.id == "OPTIONS" then
-                    local PauseOverlay = require("src.ui.pause_overlay")
-                    StateManager.openOverlay(PauseOverlay)
-                elseif btn.id == "SKILLS" then
-                    local StateMyPlayerTree = require("src.states.state_myplayer_tree")
-                    StateManager.switch(StateMyPlayerTree)
-                elseif btn.id == "COLLECTION" then
-                    local StateCollections = require("src.states.state_collections")
-                    StateManager.switch(StateCollections)
-                elseif btn.id == "HOF" then
-                    local StateHallOfFame = require("src.states.state_hall_of_fame")
-                    StateManager.switch(StateHallOfFame)
-                elseif btn.id == "PLAY" then
-                    print("[DEBUG] StateMenu.PLAY button clicked -> switching to StateModeSelect")
-                    local StateModeSelect = require("src.states.state_mode_select")
-                    StateManager.switch(StateModeSelect)
-                elseif btn.id == "CAREER" then
-                    local StateMyPlayer = require("src.states.state_myplayer")
-                    StateManager.switch(StateMyPlayer)
-                end
+                self:activate(btn.id)
+                return
             end
         end
     end
 end
 
 function StateMenu:keypressed(key)
-    if self.activeModal and key == "escape" then
-        self.activeModal = nil
-    elseif key == "escape" then
+    if key == "escape" then
         local PauseOverlay = require("src.ui.pause_overlay")
-        local StateManager = require("src.states.state_manager")
         StateManager.openOverlay(PauseOverlay)
+    elseif key == "left" or key == "a" then
+        self.selectedBtn = ((self.selectedBtn or 1) - 2) % #self.buttons + 1
+        SoundManager.playSFX("click", 1.1)
+    elseif key == "right" or key == "d" or key == "tab" then
+        self.selectedBtn = (self.selectedBtn or 1) % #self.buttons + 1
+        SoundManager.playSFX("click", 1.1)
+    elseif key == "return" or key == "space" or key == "kpenter" then
+        local btn = self.buttons[self.selectedBtn or 1]
+        if btn then self:activate(btn.id) end
     end
 end
 

@@ -69,18 +69,12 @@ function ScoringEvaluator.start(playCard, gameState, isTurnover, turnoverType)
         FxManager.addFloatingText("CLUTCH GENE! +5 YDS!", 480, 160, 0.2, 1.0, 0.6, 1.5)
     end
     
-    -- Chain Combo Bonus (consecutive successful plays)
-    if ScoringEvaluator.chainCombo >= 7 then
-        mult = mult + 1.5
-        FxManager.addFloatingText("🔗 CHAIN x" .. ScoringEvaluator.chainCombo .. "! +1.5 MTM!", 480, 200, 1.0, 0.84, 0.0, 2.2)
-        SoundManager.playSFX("coin")
-    elseif ScoringEvaluator.chainCombo >= 5 then
-        mult = mult + 1.0
-        FxManager.addFloatingText("🔗 CHAIN x" .. ScoringEvaluator.chainCombo .. "! +1.0 MTM!", 480, 200, 1.0, 0.84, 0.0, 2.0)
-        SoundManager.playSFX("coin")
-    elseif ScoringEvaluator.chainCombo >= 3 then
-        mult = mult + 0.5
-        FxManager.addFloatingText("🔗 CHAIN x" .. ScoringEvaluator.chainCombo .. "! +0.5 MTM!", 480, 200, 1.0, 0.84, 0.0, 1.8)
+    -- Chain Combo Bonus (consecutive positive plays)
+    local chainBonus = ScoringEvaluator.getChainBonus()
+    if chainBonus > 0 then
+        mult = mult + chainBonus
+        FxManager.addFloatingText("CHAIN x" .. ScoringEvaluator.chainCombo .. "! +" .. string.format("%.1f", chainBonus) .. " MTM!", 480, 200, 1.0, 0.84, 0.0, 1.8 + math.min(0.6, chainBonus * 0.3))
+        if chainBonus >= 1.0 then SoundManager.playSFX("coin") end
     end
     
     -- StadiumPulse tier bonuses
@@ -92,7 +86,7 @@ function ScoringEvaluator.start(playCard, gameState, isTurnover, turnoverType)
     if gameState and gameState.momentumStreak then
         if gameState.momentumStreak >= 3 then
             mult = mult + 0.5
-            FxManager.addFloatingText("ON FIRE! 🔥 +0.5 MTM", 480, 160, 1.0, 0.45, 0.0, 1.8)
+            FxManager.addFloatingText("ON FIRE! +0.5 MTM", 480, 160, 1.0, 0.45, 0.0, 1.8)
             FxManager.addBurstParticles(480, 160, 20, 1.0, 0.5, 0.0)
         elseif gameState.momentumStreak == 2 then
             mult = mult + 0.2
@@ -200,6 +194,13 @@ function ScoringEvaluator.start(playCard, gameState, isTurnover, turnoverType)
     
     ScoringEvaluator.currentRosterIdx = 0
     SoundManager.playSFX("whistle")
+end
+
+-- Chain: +0.5 MTM at 3 straight positive plays, +1.0 at 5, +1.5 at 7
+function ScoringEvaluator.getChainBonus()
+    local c = ScoringEvaluator.chainCombo or 0
+    if c >= 7 then return 1.5 elseif c >= 5 then return 1.0 elseif c >= 3 then return 0.5 end
+    return 0
 end
 
 function ScoringEvaluator.update(dt)
@@ -429,6 +430,7 @@ function ScoringEvaluator.finalizeDriveSlam()
     
     if ScoringEvaluator.isTurnover then
         StadiumPulse.addPulse(-20)
+        ScoringEvaluator.chainCombo = 0
         ScoringEvaluator.active = false
         local FieldAnimator = require("src.ui.field_animator")
         FieldAnimator.active = false
@@ -531,6 +533,39 @@ function ScoringEvaluator.finalizeDriveSlam()
     -- Now apply yardLine and totalYardsGained update after rush_2 and safety checks
     gs.totalYardsGained = gs.totalYardsGained + yardsGained
     gs.yardLine = math.max(1, gs.yardLine + yardsGained)
+    gs.runYards = (gs.runYards or 0) + math.max(0, yardsGained)
+    if yardsGained > (gs.longestPlayThisRun or 0) then gs.longestPlayThisRun = yardsGained end
+    SaveManager.recordLongestPlay(yardsGained)
+
+    -- Chain Gain: consecutive positive plays
+    if yardsGained > 0 then
+        ScoringEvaluator.chainCombo = (ScoringEvaluator.chainCombo or 0) + 1
+    else
+        ScoringEvaluator.chainCombo = 0
+    end
+
+    -- Broadcast ticker callout
+    do
+        local CommentaryTicker = require("src.ui.commentary_ticker")
+        local pc = ScoringEvaluator.playCard
+        local caller = nil
+        if gs.rosterSlots then
+            local slot = (pc and pc.type == "Run") and gs.rosterSlots.RB or gs.rosterSlots.QB
+            if slot and slot.cards[1] then caller = slot.cards[1].name end
+        end
+        CommentaryTicker.setPlayCallout(caller or ((gs.config and gs.config.team and gs.config.team.name) or "CHAIN GAIN"), pc and pc.name or "PLAY", yardsGained)
+    end
+
+    -- MyPlayer career XP (roguelite)
+    if _G.GAME_MODE == "roguelite" then
+        local MyPlayerProfile = require("src.data.myplayer_profile")
+        MyPlayerProfile.totalYards = (MyPlayerProfile.totalYards or 0) + math.max(0, yardsGained)
+        local gained = MyPlayerProfile.addXP(math.max(0, yardsGained) * 2)
+        if gained and gained > 0 then
+            FxManager.addFloatingText("LEVEL UP! " .. MyPlayerProfile.name:upper() .. " IS NOW " .. MyPlayerProfile.ovr .. " OVR (+" .. gained .. " CLASS PT)", 480, 120, 0.6, 0.3, 1.0, 1.6)
+            SoundManager.playSFX("touchdown", 1.2)
+        end
+    end
 
     if yardsGained < 0 then
         gs.momentumStreak = 0
@@ -548,12 +583,13 @@ function ScoringEvaluator.finalizeDriveSlam()
         end
         
         if gs.down > 4 then
+            ScoringEvaluator.chainCombo = 0
             gs.capCash = math.max(0, (gs.capCash or 0) - 3)
             gs.clockPenaltyNextDrive = 3
             gs.drivesRemaining = gs.drivesRemaining - 1
-            
+
             gs.capCash = gs.capCash + ScoringEvaluator.evaluateHandPassives(gs)
-            
+
             if gs.drivesRemaining <= 0 and gs.currentPoints < gs.targetPoints then
                 gs.status = "GAME_LOST"
             else
@@ -579,6 +615,12 @@ function ScoringEvaluator.finalizeDriveSlam()
         FxManager.triggerCelebrationFireworks()
         SaveManager.recordTouchdown()
         SaveManager.updateHighScore(gs.totalYardsGained)
+        gs.runTouchdowns = (gs.runTouchdowns or 0) + 1
+        if _G.GAME_MODE == "roguelite" then
+            local MyPlayerProfile = require("src.data.myplayer_profile")
+            MyPlayerProfile.totalTouchdowns = (MyPlayerProfile.totalTouchdowns or 0) + 1
+            MyPlayerProfile.addXP(150)
+        end
         
         FxManager.addFloatingText("TOUCHDOWN! +7 PTS! +$" .. payout, 480, 200, 1, 0.84, 0, 3.0)
         FxManager.addBurstParticles(100, 220, 30, 1, 0.84, 0)
@@ -603,8 +645,7 @@ function ScoringEvaluator.finalizeDriveSlam()
                 gs.gameWeek = 1
                 gs.ante = gs.ante + 1
                 if gs.ante > 8 then
-                    local SteamManager = require("src.engine.steam_manager")
-                    SteamManager.unlockAchievement("ACH_SUPER_BOWL")
+                    SaveManager.recordSuperBowl()
                     if _G.GAME_MODE == "roguelite" then
                         local MyPlayerProfile = require("src.data.myplayer_profile")
                         MyPlayerProfile.superBowlRings = MyPlayerProfile.superBowlRings + 1
@@ -637,7 +678,7 @@ function ScoringEvaluator.finalizeDriveSlam()
             if gs.momentumStreak == 2 then
                 FxManager.addFloatingText("HEATING UP! (2 STREAK)", 480, 260, 1.0, 0.8, 0.2, 1.6)
             elseif gs.momentumStreak >= 3 then
-                FxManager.addFloatingText("ON FIRE! 🔥 (" .. gs.momentumStreak .. " STREAK)", 480, 260, 1.0, 0.45, 0.0, 2.0)
+                FxManager.addFloatingText("ON FIRE! (" .. gs.momentumStreak .. " STREAK)", 480, 260, 1.0, 0.45, 0.0, 2.0)
                 SoundManager.playSFX("coin", 1.4)
             end
             
@@ -656,12 +697,13 @@ function ScoringEvaluator.finalizeDriveSlam()
             
             if gs.down > 4 then
                 gs.momentumStreak = 0
+                ScoringEvaluator.chainCombo = 0
                 gs.capCash = math.max(0, (gs.capCash or 0) - 3)
                 gs.clockPenaltyNextDrive = 3
                 gs.drivesRemaining = gs.drivesRemaining - 1
-                
+
                 gs.capCash = gs.capCash + ScoringEvaluator.evaluateHandPassives(gs)
-                
+
                 if gs.drivesRemaining <= 0 and gs.currentPoints < gs.targetPoints then
                     gs.status = "GAME_LOST"
                 else
@@ -670,7 +712,7 @@ function ScoringEvaluator.finalizeDriveSlam()
                 gs.lastPlayResult = gs.lastPlayResult .. " TURNOVER ON DOWNS (-$3 CASH)!"
             end
         end
-        
+
         SoundManager.playSFX("tackle")
         FxManager.addFloatingText("+" .. yardsGained .. " YDS!", 480, 240, 0.2, 0.8, 1, 2.0)
     end
@@ -682,6 +724,8 @@ end
 
 function ScoringEvaluator.calculateTurnoverRisk(playCard, gameState)
     if not playCard then return 0, "None" end
+    if gameState and gameState.turnoverImmunityNextPlay then return 0, "None" end
+    if playCard.tag == "no_int_risk" then return 0, "None" end
     
     local DefenseManager = require("src.engine.defense_manager")
     local isPass = playCard.type:match("Pass") or playCard.type == "Play Action"

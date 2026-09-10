@@ -12,8 +12,10 @@ end
 SaveManager.data = {
     profileName = "Profile 1",
     highScoreYards = 0,
+    longestPlay = 0,
     totalTouchdowns = 0,
     superBowlRings = 0,
+    runsPlayed = 0,
     careerCapCash = 0,
     unlockedCards = {},
     unlockedBlinds = {},
@@ -48,8 +50,10 @@ function SaveManager.load(idx)
     SaveManager.data = {
         profileName = "Profile " .. idx,
         highScoreYards = 0,
+        longestPlay = 0,
         totalTouchdowns = 0,
         superBowlRings = 0,
+        runsPlayed = 0,
         careerCapCash = 0,
         unlockedCards = {},
         unlockedBlinds = {},
@@ -106,10 +110,7 @@ function SaveManager.load(idx)
     if SaveManager.data.settings.streamerMode ~= nil then SettingsData.streamerMode = SaveManager.data.settings.streamerMode end
     if SaveManager.data.settings.profanityFilter ~= nil then SettingsData.profanityFilter = SaveManager.data.settings.profanityFilter end
     
-    if love.window then
-        pcall(love.window.setFullscreen, _G.CONFIG_FULLSCREEN)
-        pcall(love.window.setVSync, _G.CONFIG_VSYNC and 1 or 0)
-    end
+    -- Window mode is applied by main.lua once the virtual screen exists.
 end
 
 function SaveManager.save()
@@ -133,6 +134,7 @@ function SaveManager.save()
         return "nil"
     end
     
+    SaveManager.data.version = _G.GAME_VERSION or "dev"
     local content = "return " .. serialize(SaveManager.data)
     love.filesystem.write(filename, content)
     SteamManager.syncCloudSave(filename, content)
@@ -480,11 +482,6 @@ function SaveManager.writeTelemetryLog(filename, data)
         love.filesystem.write(filename, jsonStr)
     end
     
-    local f = io.open("f:/Projects/BalatroFB/" .. filename, "w")
-    if f then
-        f:write(jsonStr)
-        f:close()
-    end
 end
 
 function SaveManager.updateHighScore(yards)
@@ -495,9 +492,31 @@ function SaveManager.updateHighScore(yards)
 end
 
 function SaveManager.recordTouchdown()
-    SaveManager.data.totalTouchdowns = SaveManager.data.totalTouchdowns + 1
+    SaveManager.data.totalTouchdowns = (SaveManager.data.totalTouchdowns or 0) + 1
     SaveManager.save()
     SteamManager.unlockAchievement("ACH_FIRST_TD")
+end
+
+function SaveManager.recordLongestPlay(yards)
+    if yards and yards > (SaveManager.data.longestPlay or 0) then
+        SaveManager.data.longestPlay = yards
+        SaveManager.save()
+    end
+end
+
+function SaveManager.recordSuperBowl()
+    SaveManager.data.superBowlRings = (SaveManager.data.superBowlRings or 0) + 1
+    SaveManager.save()
+    SteamManager.unlockAchievement("ACH_SUPER_BOWL")
+end
+
+function SaveManager.recordRunResult(entry)
+    local sd = SaveManager.data
+    sd.runHistory = sd.runHistory or {}
+    table.insert(sd.runHistory, 1, entry)
+    while #sd.runHistory > 10 do table.remove(sd.runHistory) end
+    sd.runsPlayed = (sd.runsPlayed or 0) + 1
+    SaveManager.save()
 end
 
 function SaveManager.markCardMastered(cardName)

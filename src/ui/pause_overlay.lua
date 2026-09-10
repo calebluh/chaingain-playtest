@@ -78,9 +78,10 @@ function PauseOverlay.syncAndSave()
     SaveManager.save()
     SoundManager.updateVolume()
 
-    if love.window then
+    if _G.applyWindowMode then
+        _G.applyWindowMode(_G.CONFIG_FULLSCREEN or false)
+    elseif love.window then
         pcall(love.window.setFullscreen, _G.CONFIG_FULLSCREEN or false)
-        pcall(love.window.setVSync, (_G.CONFIG_VSYNC ~= false) and 1 or 0)
     end
 end
 
@@ -96,6 +97,7 @@ function PauseOverlay:enter()
     
     self.activeTab = 1
     self.showAbandonConfirm = false
+    self.showQuitConfirm = false
 end
 
 function PauseOverlay:draw()
@@ -138,10 +140,16 @@ function PauseOverlay:drawMainModal(mx, my)
 
     -- Button 3: ABANDON RUN / MAIN MENU
     local menuLabel = SaveManager.hasActiveRun() and "ABANDON RUN" or "MAIN MENU"
-    if self.showAbandonConfirm then menuLabel = "CONFIRM QUIT?" end
+    if self.showAbandonConfirm then menuLabel = "CONFIRM ABANDON?" end
     drawChunkyButton(menuLabel, btnX, startY + gap * 2, btnW, btnH, {0.85, 0.25, 0.25}, {1.0, 0.35, 0.35})
 
-    -- Button 4 (Bottom Amber Pill): BACK / RESUME
+    -- Button 4: QUIT TO DESKTOP
+    local quitLabel = self.showQuitConfirm and "CONFIRM QUIT?" or "QUIT TO DESKTOP"
+    drawChunkyButton(quitLabel, btnX, startY + gap * 3, btnW, btnH, {0.45, 0.2, 0.25}, {0.65, 0.3, 0.35})
+
+    drawShadowText("Your run is saved at the start of every drive and in the shop.", x, startY + gap * 4 + 4, 0.6, 0.65, 0.75, 0.75, "center", w)
+
+    -- Button 5 (Bottom Amber Pill): RESUME
     local backY = y + h - 54
     drawChunkyButton("RESUME", btnX, backY, btnW, 44, {1.0, 0.6, 0.0}, {1.0, 0.75, 0.2})
 end
@@ -303,7 +311,10 @@ function PauseOverlay:drawCheckboxRow(title, isChecked, x, y, w, index, mx, my)
     love.graphics.setLineWidth(1)
 
     if isChecked then
-        drawShadowText("✓", boxX, boxY + 2, 1, 1, 1, 1.2, "center", boxSize)
+        love.graphics.setColor(1, 1, 1, 1)
+        love.graphics.setLineWidth(3)
+        love.graphics.line(boxX + 5, boxY + 12, boxX + 10, boxY + 18, boxX + 19, boxY + 6)
+        love.graphics.setLineWidth(1)
     end
 end
 
@@ -340,6 +351,7 @@ function PauseOverlay:mousepressed(x, y, button)
         -- MAIN MENU / ABANDON RUN button
         if inRect(x, y, btnX, startY + gap * 2, btnW, btnH) then
             SoundManager.playSFX("click")
+            self.showQuitConfirm = false
             if not self.showAbandonConfirm then
                 self.showAbandonConfirm = true
             else
@@ -347,6 +359,18 @@ function PauseOverlay:mousepressed(x, y, button)
                 StateManager.closeOverlay()
                 local StateMenu = require("src.states.state_menu")
                 StateManager.switch(StateMenu)
+            end
+            return
+        end
+
+        -- QUIT TO DESKTOP button
+        if inRect(x, y, btnX, startY + gap * 3, btnW, btnH) then
+            SoundManager.playSFX("click")
+            self.showAbandonConfirm = false
+            if not self.showQuitConfirm then
+                self.showQuitConfirm = true
+            else
+                love.event.quit()
             end
             return
         end
@@ -393,7 +417,13 @@ function PauseOverlay:mousepressed(x, y, button)
             local btnX = bx + (bw - btnW) / 2
             local btnY = startY + 20
             if inRect(x, y, btnX - 34, btnY, 28, btnH) or inRect(x, y, btnX, btnY, btnW + 34, btnH) then
-                SettingsData.gameSpeed = (SettingsData.gameSpeed == 1.0) and 1.5 or ((SettingsData.gameSpeed == 1.5) and 2.0 or 1.0)
+                local speeds = { 1.0, 1.5, 2.0, 3.0 }
+                local cur = SettingsData.gameSpeed or 1.0
+                local nextSpeed = 1.0
+                for i, s in ipairs(speeds) do
+                    if math.abs(s - cur) < 0.01 then nextSpeed = speeds[(i % #speeds) + 1] end
+                end
+                SettingsData.gameSpeed = nextSpeed
                 SoundManager.playSFX("click")
                 self.syncAndSave()
                 return
@@ -535,6 +565,8 @@ function PauseOverlay:keypressed(key)
     local StateManager = require("src.states.state_manager")
     if key == "escape" then
         SoundManager.playSFX("click")
+        self.showAbandonConfirm = false
+        self.showQuitConfirm = false
         if self.viewMode == "SETTINGS" then
             if self.isMainMenu then
                 StateManager.closeOverlay()

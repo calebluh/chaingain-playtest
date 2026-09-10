@@ -33,8 +33,8 @@ return {
 
     -- Stadium Pulse System
     STADIUM_PULSE = "STADIUM PULSE",
-    CROWD_DEAFENING = "🏟️ CROWD IS DEAFENING!",
-    CROWD_DEAD = "🥶 CROWD IS DEAD...",
+    CROWD_DEAFENING = "CROWD IS DEAFENING!",
+    CROWD_DEAD = "CROWD IS DEAD...",
     CROWD_BONUS = "%s CROWD ROAR! +%d YDS",
 
     -- RPO & Option Play Minigame

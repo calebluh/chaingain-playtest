@@ -4,8 +4,8 @@ local MyPlayerProfile = {
     name = "Rookie",
     position = "QB",
     legacyPoints = 0,
-    baseChips = 10,
-    baseMult = 2.0,
+    baseChips = 3,
+    baseMult = 0.5,
     equippedBadges = {},
     
     -- Visual Customization
@@ -33,18 +33,23 @@ local MyPlayerProfile = {
 }
 
 function MyPlayerProfile.addXP(amount)
-    MyPlayerProfile.xp = MyPlayerProfile.xp + amount
+    amount = math.floor(amount or 0)
+    if amount <= 0 then return 0 end
+    MyPlayerProfile.xp = (MyPlayerProfile.xp or 0) + amount
+    local levels = 0
     while MyPlayerProfile.xp >= MyPlayerProfile.xpToNext do
         MyPlayerProfile.xp = MyPlayerProfile.xp - MyPlayerProfile.xpToNext
-        MyPlayerProfile.classPoints = MyPlayerProfile.classPoints + 1
-        MyPlayerProfile.ovr = math.min(99, MyPlayerProfile.ovr + 1)
-        MyPlayerProfile.xpToNext = math.floor(MyPlayerProfile.xpToNext * 1.15)
-        
+        MyPlayerProfile.classPoints = (MyPlayerProfile.classPoints or 0) + 1
+        MyPlayerProfile.ovr = math.min(99, (MyPlayerProfile.ovr or 70) + 1)
+        MyPlayerProfile.xpToNext = math.floor(MyPlayerProfile.xpToNext * 1.12)
+        levels = levels + 1
+
         if MyPlayerProfile.ovr >= 85 then MyPlayerProfile.devTrait = "Star" end
         if MyPlayerProfile.ovr >= 92 then MyPlayerProfile.devTrait = "Superstar" end
         if MyPlayerProfile.ovr >= 98 then MyPlayerProfile.devTrait = "X-Factor" end
     end
     MyPlayerProfile.save()
+    return levels
 end
 
 function MyPlayerProfile.hasNode(id)
@@ -111,26 +116,28 @@ function MyPlayerProfile.save()
         if type(v) == "table" then
             str = str .. "  " .. k .. " = { "
             for _, val in ipairs(v) do
-                str = str .. '"' .. tostring(val) .. '", '
+                str = str .. string.format("%q", tostring(val)) .. ", "
             end
             str = str .. "},\n"
         elseif type(v) == "string" then
-            str = str .. "  " .. k .. ' = "' .. v .. '",\n'
-        else
+            str = str .. "  " .. k .. " = " .. string.format("%q", v) .. ",\n"
+        elseif type(v) == "number" or type(v) == "boolean" then
             str = str .. "  " .. k .. " = " .. tostring(v) .. ",\n"
         end
     end
     str = str .. "}"
-    
-    love.filesystem.write("myplayer_data.lua", str)
+
+    if love and love.filesystem then
+        love.filesystem.write("myplayer_data.lua", str)
+    end
 end
 
 function MyPlayerProfile.load()
     if love.filesystem and love.filesystem.getInfo and love.filesystem.getInfo("myplayer_data.lua") then
-        local chunk = love.filesystem.load("myplayer_data.lua")
-        if chunk then
-            local data = chunk()
-            if data then
+        local okLoad, chunk = pcall(love.filesystem.load, "myplayer_data.lua")
+        if okLoad and chunk then
+            local okRun, data = pcall(chunk)
+            if okRun and type(data) == "table" then
                 MyPlayerProfile.isCreated = (data.isCreated == nil) and false or data.isCreated
                 MyPlayerProfile.name = data.name or MyPlayerProfile.name
                 MyPlayerProfile.position = data.position or MyPlayerProfile.position
@@ -148,8 +155,8 @@ function MyPlayerProfile.load()
                 MyPlayerProfile.seasonsPlayed = data.seasonsPlayed or 0
                 MyPlayerProfile.unlockedNodes = data.unlockedNodes or {}
                 MyPlayerProfile.legacyPoints = data.legacyPoints or 0
-                MyPlayerProfile.baseChips = data.baseChips or 10
-                MyPlayerProfile.baseMult = data.baseMult or 2.0
+                MyPlayerProfile.baseChips = math.min(data.baseChips or 3, 6)
+                MyPlayerProfile.baseMult = math.min(data.baseMult or 0.5, 1.5)
                 MyPlayerProfile.abilityDesc = data.abilityDesc or "Provides team bonus."
                 MyPlayerProfile.archetypeTitle = data.archetypeTitle or "Gunslinger"
             end

@@ -97,7 +97,7 @@ function BlindIntro.draw()
     love.graphics.setLineWidth(1)
 
     -- Tier tag
-    local tierLabel = (b.type == "boss") and "🔥 BOSS DEFENSE" or "⚡ PRO DEFENSE"
+    local tierLabel = (b.type == "boss") and "BOSS DEFENSE" or "PRO DEFENSE"
     love.graphics.setColor(stripeColor[1], stripeColor[2], stripeColor[3], a)
     love.graphics.print(tierLabel, px + 16, py + 8, 0, 0.8, 0.8)
 

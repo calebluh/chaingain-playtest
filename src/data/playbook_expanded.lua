@@ -130,6 +130,12 @@ function PlaybookExpanded.getSchemePlaybook(schemeId)
     return playbook
 end
 
+-- A single random play from the full catalog (used by Playbook Packs)
+function PlaybookExpanded.getRandomPlay()
+    local play = defaultPlays[math.random(#defaultPlays)]
+    return PlayCard.new(play.name, play.type, play.chips, play.mult, 1, play.tag)
+end
+
 function PlaybookExpanded.generateFullPlaybook()
     local playbook = {}
     for _, play in ipairs(defaultPlays) do

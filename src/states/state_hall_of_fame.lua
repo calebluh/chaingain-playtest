@@ -49,7 +49,7 @@ function StateHallOfFame:draw()
 
     -- Header Title
     love.graphics.setColor(1.0, 0.84, 0.0)
-    love.graphics.printf("🏆 CHAIN GAIN HALL OF FAME 🏆", 55, 50, 850, "center", 0, 1.6, 1.6)
+    love.graphics.printf("CHAIN GAIN HALL OF FAME", 55, 50, 850 / 1.6, "center", 0, 1.6, 1.6)
 
     -- Tab Buttons
     local tabs = {"TROPHIES", "RUN HISTORY"}
@@ -66,8 +66,8 @@ function StateHallOfFame:draw()
 
     local sd = SaveManager.data or {}
     local rings     = sd.superBowlRings or 0
-    local tdCount   = sd.touchdownCount or 0
-    local highYards = sd.highYards      or 0
+    local tdCount   = sd.totalTouchdowns or 0
+    local highYards = sd.longestPlay or 0
 
     -- Stats Row
     love.graphics.setColor(0.16, 0.2, 0.28, 1)
@@ -76,9 +76,9 @@ function StateHallOfFame:draw()
     love.graphics.rectangle("line", 80, 128, 790, 56, 6, 6)
 
     love.graphics.setColor(1,1,1,1)
-    love.graphics.print("💍 RINGS: " .. rings, 105, 142, 0, 1.05, 1.05)
-    love.graphics.print("🏈 CAREER TDs: " .. tdCount, 305, 142, 0, 1.05, 1.05)
-    love.graphics.print("⚡ LONGEST PLAY: " .. highYards .. " YDS", 530, 142, 0, 1.05, 1.05)
+    love.graphics.print("RINGS: " .. rings, 105, 142, 0, 1.05, 1.05)
+    love.graphics.print("CAREER TDs: " .. tdCount, 305, 142, 0, 1.05, 1.05)
+    love.graphics.print("LONGEST PLAY: " .. highYards .. " YDS", 530, 142, 0, 1.05, 1.05)
     local legend = rings >= 5 and "GOAT" or (rings >= 1 and "CHAMP" or "CONTENDER")
     love.graphics.setColor(1.0, 0.84, 0.0, 1)
     love.graphics.print("STATUS: " .. legend, 740, 142, 0, 1.0, 1.0)
@@ -86,12 +86,12 @@ function StateHallOfFame:draw()
     -- ── Tab: TROPHIES ─────────────────────────────────────────────
     if self.selectedTab == 1 then
         local trophies = {
-            { name = "ROOKIE BOWL",      desc = "Won First Game",     icon = "🥉", unlocked = tdCount  >= 1 },
-            { name = "LOMBARDI TROPHY",  desc = "Super Bowl Champ",   icon = "🏆", unlocked = rings    >= 1 },
-            { name = "DYNASTY RING",     desc = "3x Super Bowls",     icon = "💍", unlocked = rings    >= 3 },
-            { name = "CENTURY CLUB",     desc = "50+ Yd Single Play", icon = "⚡", unlocked = highYards>= 50 },
-            { name = "GOAT STATUS",      desc = "5x Super Bowls",     icon = "🐐", unlocked = rings    >= 5 },
-            { name = "TOUCHDOWN KING",   desc = "100+ Career TDs",    icon = "👑", unlocked = tdCount  >= 100 },
+            { name = "FIRST SCORE",      desc = "Score your first TD",  icon = "TD",   unlocked = tdCount  >= 1 },
+            { name = "CHAMPION",         desc = "Win a full season",    icon = "RING", unlocked = rings    >= 1 },
+            { name = "DYNASTY",          desc = "Win 3 seasons",        icon = "x3",   unlocked = rings    >= 3 },
+            { name = "CENTURY CLUB",     desc = "50+ yard single play", icon = "50+",  unlocked = highYards>= 50 },
+            { name = "GOAT STATUS",      desc = "Win 5 seasons",        icon = "GOAT", unlocked = rings    >= 5 },
+            { name = "TOUCHDOWN KING",   desc = "100+ career TDs",      icon = "100",  unlocked = tdCount  >= 100 },
         }
 
         for i, tr in ipairs(trophies) do
@@ -104,7 +104,7 @@ function StateHallOfFame:draw()
             love.graphics.setColor(tr.unlocked and {1.0,0.84,0.0} or {0.3,0.3,0.3})
             love.graphics.rectangle("line", tx, ty, 240, 120, 6, 6)
 
-            love.graphics.printf(tr.unlocked and tr.icon or "🔒", tx, ty + 14, 240, "center", 0, 2.0, 2.0)
+            love.graphics.printf(tr.unlocked and tr.icon or "LOCKED", tx, ty + 22, 240 / 1.6, "center", 0, 1.6, 1.6)
             love.graphics.setColor(tr.unlocked and {1,1,1} or {0.45,0.45,0.45})
             love.graphics.printf(tr.name, tx+5, ty + 76, 230, "center", 0, 0.85, 0.85)
             love.graphics.setColor(tr.unlocked and {0.0,0.76,1.0} or {0.35,0.35,0.35})
@@ -133,7 +133,7 @@ function StateHallOfFame:draw()
                 drawShadowText("#" .. i, 105, ry + 3, 0.8, 0.8, 0.8, 0.82)
                 drawShadowText(anteLabel, 260, ry + 3, gradeColor[1], gradeColor[2], gradeColor[3], 0.82)
                 drawShadowText((run.yards or 0) .. " YDS", 470, ry + 3, 0.0, 0.76, 1.0, 0.82)
-                drawShadowText(run.date or "—", 700, ry + 3, 0.7, 0.75, 0.8, 0.82)
+                drawShadowText((run.win and "W  " or "L  ") .. (run.date or "-"), 700, ry + 3, run.win and 0.3 or 0.9, run.win and 0.9 or 0.4, 0.4, 0.82)
             end
         end
     end

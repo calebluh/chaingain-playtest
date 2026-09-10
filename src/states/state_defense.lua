@@ -153,7 +153,7 @@ function StateDefense:draw()
         
         drawShadowText(self.resultText, 120, 230, 0.95, 0.95, 0.95, 1.05, "center", 720)
         
-        local rewardsText = (self.resultStatus == "win") and "Possession restored at original yard line! Gained +1 Audible!" or "Opponent completes drive. Possession consumed."
+        local rewardsText = (self.resultStatus == "win") and "Possession restored at original yard line! Gained +1 Audible!" or "Opponent completes their drive. You lose one of your drives."
         drawShadowText(rewardsText, 120, 275, 0.7, 0.75, 0.8, 0.9, "center", 720)
         
         -- Prompt to continue
@@ -189,6 +189,10 @@ function StateDefense:keypressed(key)
         if self.resultText then
             self:continueToGame()
         end
+    elseif not self.resultText then
+        if key == "1" or key == "left" then self:resolveChoice("BLITZ")
+        elseif key == "2" or key == "up" then self:resolveChoice("COVER 3 ZONE")
+        elseif key == "3" or key == "right" then self:resolveChoice("RUN STUFF") end
     end
 end
 
@@ -198,6 +202,8 @@ function StateDefense:resolveChoice(choiceName)
         self.resultStatus = "win"
         self.resultText = self.activePlay.winResult
         SoundManager.playSFX("chime")
+        local ScoringEvaluator = require("src.engine.scoring_evaluator")
+        ScoringEvaluator.chainCombo = 0
         if _G.triggerScreenShake then _G.triggerScreenShake(15, 0.4) end
         
         -- Refund Possession: Restore previous stats
@@ -213,8 +219,12 @@ function StateDefense:resolveChoice(choiceName)
         SoundManager.playSFX("tackle")
         if _G.triggerScreenShake then _G.triggerScreenShake(20, 0.5) end
         
-        -- Turnover Stands: Confirm loss
-        if GameStateData.drivesRemaining <= 0 then
+        -- Turnover Stands: the drive is gone
+        GameStateData.drivesRemaining = math.max(0, (GameStateData.drivesRemaining or 1) - 1)
+        GameStateData.momentumStreak = 0
+        local ScoringEvaluator = require("src.engine.scoring_evaluator")
+        ScoringEvaluator.chainCombo = 0
+        if GameStateData.drivesRemaining <= 0 and GameStateData.currentPoints < GameStateData.targetPoints then
             GameStateData.status = "GAME_LOST"
         else
             GameStateData.status = "DRIVE_LOST"
@@ -232,11 +242,9 @@ function StateDefense:continueToGame()
     else
         -- Start new drive or game over screen if no drives remaining
         if GameStateData.status == "DRIVE_LOST" then
-            -- Reset downs and markers for next round
-            GameStateData.down = 1
-            GameStateData.distance = 10
-            GameStateData.yardLine = 25
             GameStateData.startDrive()
+            local DeckManager = require("src.engine.deck_manager")
+            DeckManager.drawHand()
         end
     end
     

@@ -216,7 +216,7 @@ return {
             if StadiumPulse.pulse >= 30 then
                 StadiumPulse.pulse = StadiumPulse.pulse - 30
                 gameState.tempMultBoost = (gameState.tempMultBoost or 0) + 3.0
-                return "MOMENTUM SHIFT! -30 Pulse → +3.0 MTM on next play!"
+                return "MOMENTUM SHIFT! -30 Pulse for +3.0 MTM on next play!"
             else
                 return "Not enough crowd energy! Need 30+ Pulse."
             end

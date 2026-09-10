@@ -10,6 +10,7 @@ local SteamManager = require("src.engine.steam_manager")
 local StadiumPulse = require("src.engine.stadium_pulse")
 
 local GameState = {}
+_G.GameStateData = GameState -- card renderer / editor read team colors from here
 
 GameState.STAKE_TIERS = {
     ["white"] = "Rookie",
@@ -53,6 +54,30 @@ function GameState.init(config)
     GameState.consumables = {}
     GameState.clockPenaltyNextDrive = 0
     GameState.stakeTier = (config and config.stakeTier) or _G.STAKE_TIER or "white"
+    GameState.runTouchdowns = 0
+    GameState.runYards = 0
+    GameState.longestPlayThisRun = 0
+    GameState.momentumStreak = 0
+    GameState.isEndless = false
+    GameState.inShop = false
+    GameState.dailyMutator = nil
+    GameState.passBonus = nil
+    GameState.teamMultBonus = nil
+    GameState.playActionBonus = nil
+    GameState.globalRosterChips = nil
+    GameState.ignoreRedZonePenalty = nil
+    GameState.rerollCost = nil
+    GameState.shopDiscount = nil
+    GameState.trickPlayNextCard = nil
+    GameState.turnoverImmunityNextPlay = nil
+    GameState.clutchGenePerk = nil
+    GameState.hasAnalyticsDept = nil
+    GameState.touchdownBonusCash = nil
+    GameState.tempMultBoost = 0
+    do
+        local ScoringEvaluator = require("src.engine.scoring_evaluator")
+        ScoringEvaluator.chainCombo = 0
+    end
     
     if config and config.matchContext then
         StadiumPulse.initWithContext(config.matchContext)
@@ -87,12 +112,23 @@ function GameState.init(config)
 
     -- 1. If roguelite mode, add MyPlayer first so their position slot is occupied
     if _G.GAME_MODE == "roguelite" then
-        local myPlayerCard = PlayerCard.new(MyPlayerProfile.name, MyPlayerProfile.position .. "1", "Starter", MyPlayerProfile.baseMult, MyPlayerProfile.baseChips)
+        local ovr = MyPlayerProfile.ovr or 70
+        local myPlayerCard = PlayerCard.new("MyPlayer", MyPlayerProfile.position .. "1", "Starter", MyPlayerProfile.baseMult, MyPlayerProfile.baseChips)
         myPlayerCard.isMyPlayer = true
-        myPlayerCard.overall = MyPlayerProfile.ovr or 70
+        myPlayerCard.name = MyPlayerProfile.name or "Rookie"
+        myPlayerCard.overall = ovr
+        -- Bonuses grow with OVR (leveling) on top of the profile's base values
+        myPlayerCard.chipBonus = (MyPlayerProfile.baseChips or 3) + math.floor(math.max(0, ovr - 70) / 6)
+        myPlayerCard.multBonus = (MyPlayerProfile.baseMult or 0.5) + math.max(0, ovr - 70) * 0.015
+        myPlayerCard.archetypeTag = (MyPlayerProfile.devTrait or "Normal"):upper() .. " DEV"
+        myPlayerCard.abilityDesc = "Your career player. Grows with XP and Skill Tree drills."
         myPlayerCard.edition = "Standard"
         myPlayerCard.enhancement = nil
         myPlayerCard.seal = nil
+        myPlayerCard.spd = math.clamp(math.floor(ovr * 0.95), 60, 99)
+        myPlayerCard.str = math.clamp(math.floor(ovr * 0.90), 60, 99)
+        myPlayerCard.awr = math.clamp(math.floor(ovr * 0.98), 60, 99)
+        myPlayerCard.cth = math.clamp(math.floor(ovr * 0.92), 60, 99)
         
         if MyPlayerProfile.hasNode("cmd_1") then GameState.touchdownBonusCash = (GameState.touchdownBonusCash or 0) + 2 end
         if MyPlayerProfile.hasNode("pass_3") then GameState.bonusAudibles = (GameState.bonusAudibles or 0) + 2 end
@@ -191,8 +227,14 @@ function GameState.updatePlayClock(dt)
         
         if GameState.down > 4 then
             GameState.capCash = math.max(0, (GameState.capCash or 0) - 3)
-            GameState.status = "DRIVE_LOST"
             GameState.drivesRemaining = GameState.drivesRemaining - 1
+            GameState.momentumStreak = 0
+            require("src.engine.scoring_evaluator").chainCombo = 0
+            if GameState.drivesRemaining <= 0 and GameState.currentPoints < GameState.targetPoints then
+                GameState.status = "GAME_LOST"
+            else
+                GameState.status = "DRIVE_LOST"
+            end
             GameState.lastPlayResult = "DELAY OF GAME! TURNOVER ON DOWNS."
         else
             GameState.lastPlayResult = "DELAY OF GAME PENALTY! Loss of 5 Yards."
@@ -218,6 +260,11 @@ function GameState.nextRound(defenseType)
     GameState.distance = 10
     GameState.yardLine = 25
     GameState.tempMultBoost = 0
+    GameState.momentumStreak = 0
+    do
+        local ScoringEvaluator = require("src.engine.scoring_evaluator")
+        ScoringEvaluator.chainCombo = 0
+    end
     GameState.consecutiveDrivesWithoutRest = (GameState.consecutiveDrivesWithoutRest or 0) + 1
     
     local r = math.random()
@@ -301,7 +348,7 @@ function GameState.kickFieldGoal()
             GameState.gameWeek = 1
             GameState.ante = GameState.ante + 1
             if GameState.ante > 8 then
-                SteamManager.unlockAchievement("ACH_SUPER_BOWL")
+                SaveManager.recordSuperBowl()
                 if _G.GAME_MODE == "roguelite" then
                     MyPlayerProfile.superBowlRings = MyPlayerProfile.superBowlRings + 1
                     MyPlayerProfile.seasonsPlayed = MyPlayerProfile.seasonsPlayed + 1

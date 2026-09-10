@@ -92,6 +92,10 @@ function SoundManager.generateFallbackSFX()
 end
 
 function SoundManager.playSFX(name, pitch)
+    if name == "chime" then
+        name = "coin"
+        pitch = (pitch or 1.0) * 1.3
+    end
     local SettingsData = require("src.data.settings_data")
     local master = SettingsData and SettingsData.masterVolume or 1.0
     local sfxVol = (_G.CONFIG_SFX_VOLUME or 0.8) * master

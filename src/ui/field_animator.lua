@@ -794,21 +794,23 @@ function FieldAnimator.draw()
     drawPylon(rx1, ry1, s3)
     drawPylon(rx4, ry4, s4)
 
-    -- 4. 2.5D Yard Lines
+    -- 4. 2.5D Yard Lines (only the ones inside the camera's 50-yard view; the rest sit on the horizon)
     for yard = 10, 90, 10 do
         local worldX = 100 + yard * YARD_PX
-        local yx1, yy1 = FieldAnimator.to25D(worldX, 50, 0)
-        local yx2, yy2 = FieldAnimator.to25D(worldX, 310, 0)
-        love.graphics.setColor(1, 1, 1, 0.85)
-        love.graphics.setLineWidth(4)
-        love.graphics.line(yx1, yy1, yx2, yy2)
-        
-        local displayNum = yard > 50 and (100 - yard) or yard
-        -- Draw numbers horizontally on both sidelines
-        local numScale = (1.0 - (worldX - FieldAnimator.cameraX) * 0.001)
-        local fs = math.max(1, 2.0 * numScale)
-        drawShadowText(tostring(displayNum), yx1 - 35, yy1 - 10, 1, 1, 1, 1.0, "right", 30, fs)
-        drawShadowText(tostring(displayNum), yx2 + 5, yy2 - 10, 1, 1, 1, 1.0, "left", 30, fs)
+        local depthYards = (worldX - FieldAnimator.cameraX) / 10.0
+        if depthYards >= -2 and depthYards <= 49 then
+            local yx1, yy1 = FieldAnimator.to25D(worldX, 50, 0)
+            local yx2, yy2 = FieldAnimator.to25D(worldX, 310, 0)
+            local lineAlpha = 0.85 * math.max(0.25, 1.0 - depthYards / 60)
+            love.graphics.setColor(1, 1, 1, lineAlpha)
+            love.graphics.setLineWidth(depthYards > 30 and 2 or 4)
+            love.graphics.line(yx1, yy1, yx2, yy2)
+
+            local displayNum = yard > 50 and (100 - yard) or yard
+            local labelScale = math.max(0.6, 1.0 - depthYards * 0.012)
+            drawShadowText(tostring(displayNum), yx1 - 35, yy1 - 10, 1, 1, 1, labelScale, "right", 30)
+            drawShadowText(tostring(displayNum), yx2 + 5, yy2 - 10, 1, 1, 1, labelScale, "left", 30)
+        end
     end
     love.graphics.setLineWidth(1)
     
@@ -896,9 +898,10 @@ function FieldAnimator.draw()
         local targetHeight = 22 * entity.scale
         
         AssetManager.drawModularPlayer(
-            entity.screenX, entity.screenY, 
-            drawScale, entity.profile, teamCols, 
-            not entity.isOffense, 0, entity.isTackled
+            entity.screenX, entity.screenY,
+            drawScale, entity.profile, teamCols,
+            not entity.isOffense, love.timer.getTime(), entity.isTackled,
+            entity.vx, entity.vy
         )
         
         -- QB Cadence Speech Bubble (always drawn over the player)

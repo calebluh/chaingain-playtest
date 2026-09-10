@@ -24,10 +24,8 @@ function StatePackOpening:enter()
         local packItem = {}
         
         if self.packType == "PLAY" then
-            local playTypes = {"Run", "Short Pass", "Medium Pass", "Deep Pass", "Play Action", "Screen Pass"}
-            local pType = playTypes[math.random(#playTypes)]
-            local PlayCard = require("src.entities.play_card")
-            packItem = PlayCard.new(pType, pType)
+            local PlaybookExpanded = require("src.data.playbook_expanded")
+            packItem = PlaybookExpanded.getRandomPlay()
             
             -- Small chance for Enhancement/Seal
             if math.random() < 0.15 then
@@ -93,10 +91,12 @@ function StatePackOpening:enter()
                 else packItem.edition = "Standard" end
             end
             
-            -- Apply Edition Buffs
-            if packItem.edition == "Prism" then packItem.baseMult = packItem.baseMult * 1.5
-            elseif packItem.edition == "Chrome" then packItem.baseMult = packItem.baseMult + 0.5
-            elseif packItem.edition == "Gold Leaf" then packItem.baseChips = packItem.baseChips + 5 end
+            -- Apply Edition Buffs (roster players use chipBonus / multBonus)
+            packItem.chipBonus = packItem.chipBonus or 0
+            packItem.multBonus = packItem.multBonus or 0
+            if packItem.edition == "Prism" then packItem.multBonus = packItem.multBonus * 1.5
+            elseif packItem.edition == "Chrome" then packItem.multBonus = packItem.multBonus + 0.5
+            elseif packItem.edition == "Gold Leaf" then packItem.chipBonus = packItem.chipBonus + 5 end
         end
         
         table.insert(self.cards, {
@@ -229,7 +229,7 @@ function StatePackOpening:draw()
         love.graphics.pop()
         
         love.graphics.setColor(1, 1, 1)
-        love.graphics.printf("Click Pack to Rip Open", 0, 480, 960, "center")
+        love.graphics.printf("Click the pack (or press SPACE) to rip it open", 0, 480, 960, "center")
     else
         self.hoveredCard = nil
         local mx, my = love.mouse.getPosition()
@@ -298,6 +298,19 @@ function StatePackOpening:draw()
         if self.hoveredCard then
             CardRender.drawTooltip(mx, my, self.hoveredCard)
         end
+    end
+end
+
+function StatePackOpening:keypressed(key)
+    if (key == "space" or key == "return") and not self.ripped and not self.isRipping then
+        self.isRipping = true
+        self.ripTime = 0
+        SoundManager.playSFX("tackle")
+    elseif key == "escape" and self.ripped and not self.drafted then
+        SoundManager.playSFX("click")
+        local StateShop = require("src.states.state_shop")
+        StateShop.shopMessage = "Pack skipped!"
+        StateManager.switch(StateShop)
     end
 end
 

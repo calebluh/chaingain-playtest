@@ -96,6 +96,8 @@ function StateMyPlayer:enter()
 end
 
 function StateMyPlayer:exit()
+    self.focusedField = nil
+    love.keyboard.setTextInput(false)
     MyPlayerProfile.save()
 end
 
@@ -170,9 +172,19 @@ function StateMyPlayer:draw()
     love.graphics.rectangle("line", bustX, bustY, bustW, bustH, 6, 6)
     love.graphics.setLineWidth(1)
     
-    -- Player name (editable)
+    -- Player name (click to edit)
     local nameY = bustY + bustH + 8
-    drawShadowText(self.creatorName:upper(), bustX, nameY, 1, 1, 1, 1.3)
+    local nameHover = checkHover(bustX, nameY - 2, bustW, 24)
+    if self.focusedField == "name" then
+        love.graphics.setColor(0.0, 0.76, 1.0, 0.25)
+        love.graphics.rectangle("fill", bustX - 4, nameY - 4, bustW + 8, 26, 4, 4)
+    elseif nameHover then
+        love.graphics.setColor(1, 1, 1, 0.08)
+        love.graphics.rectangle("fill", bustX - 4, nameY - 4, bustW + 8, 26, 4, 4)
+    end
+    local cursor = (self.focusedField == "name" and (love.timer.getTime() % 1.0) < 0.5) and "_" or ""
+    drawShadowText(self.creatorName:upper() .. cursor, bustX, nameY, 1, 1, 1, 1.3)
+    drawShadowText(self.focusedField == "name" and "type a name, ENTER to confirm" or "click name to rename", bustX + 120, nameY + 4, 0.5, 0.55, 0.65, 0.72)
     
     -- OVR + Position
     drawShadowText("OVR: " .. (MyPlayerProfile.ovr or 70) .. "  |  " .. self.creatorPosition, bustX, nameY + 22, C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.95)
@@ -371,6 +383,21 @@ function StateMyPlayer:adjustRow(dir)
 end
 
 function StateMyPlayer:keypressed(key)
+    if self.focusedField == "name" then
+        if key == "backspace" then
+            self.creatorName = self.creatorName:sub(1, -2)
+        elseif key == "return" or key == "kpenter" or key == "escape" then
+            if self.creatorName:gsub("%s", "") == "" then self.creatorName = "Rookie" end
+            MyPlayerProfile.name = self.creatorName
+            MyPlayerProfile.isCreated = true
+            MyPlayerProfile.save()
+            self.focusedField = nil
+            love.keyboard.setTextInput(false)
+            SoundManager.playSFX("coin")
+        end
+        return
+    end
+
     if key == "up" then
         self.selectedRow = math.max(1, self.selectedRow - 1)
         if self.selectedRow <= self.scrollOffset then
@@ -392,6 +419,10 @@ function StateMyPlayer:keypressed(key)
         MyPlayerProfile.save()
         local StateMenu = require("src.states.state_menu")
         StateManager.switch(StateMenu)
+    elseif key == "n" then
+        self.focusedField = "name"
+        love.keyboard.setTextInput(true)
+        SoundManager.playSFX("click")
     elseif key == "r" then
         PlayerVisualProfile.randomize()
         SoundManager.playSFX("coin")
@@ -400,7 +431,25 @@ end
 
 function StateMyPlayer:mousepressed(x, y, button)
     if button ~= 1 then return end
-    
+
+    -- Name field (click to edit)
+    local nameY = 55 + 200 + 8
+    if checkHover(20, nameY - 4, 220, 26) then
+        if self.focusedField ~= "name" then
+            self.focusedField = "name"
+            love.keyboard.setTextInput(true)
+            SoundManager.playSFX("click")
+        end
+        return
+    elseif self.focusedField == "name" then
+        if self.creatorName:gsub("%s", "") == "" then self.creatorName = "Rookie" end
+        MyPlayerProfile.name = self.creatorName
+        MyPlayerProfile.isCreated = true
+        MyPlayerProfile.save()
+        self.focusedField = nil
+        love.keyboard.setTextInput(false)
+    end
+
     -- Bottom buttons
     if checkHover(20, 498, 120, 32) then
         MyPlayerProfile.name = self.creatorName
@@ -456,7 +505,7 @@ end
 
 function StateMyPlayer:textinput(t)
     if self.focusedField == "name" then
-        if #self.creatorName < 15 then
+        if #self.creatorName < 14 and t:match("^[%w%s%.'%-]$") then
             self.creatorName = self.creatorName .. t
             MyPlayerProfile.name = self.creatorName
         end

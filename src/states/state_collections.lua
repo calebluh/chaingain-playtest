@@ -61,7 +61,7 @@ function StateCollections:draw()
     
     local activeTab = self.tabs[self.tabIndex]
     drawShadowText("COLLECTION GALLERY", 40, 15, 1, 0.84, 0, 1.4)
-    drawShadowText("Click tabs or press [A/D]/[←/→] to browse | [ESC] Main Menu", 320, 20, 0.7, 0.75, 0.8, 0.85)
+    drawShadowText("Click a tab or press A/D or the arrow keys to browse | Scroll for pages | [ESC] Main Menu", 300, 20, 0.7, 0.75, 0.8, 0.85)
     
     -- Draw Back Button
     local hoverBack = checkHover(830, 15, 90, 25)

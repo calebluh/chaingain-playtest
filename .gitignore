@@ -1,0 +1,8 @@
+# Build outputs
+steam_build/
+web_build/
+*.log
+
+# Local scratch
+_state_check/
+main_backup.lua

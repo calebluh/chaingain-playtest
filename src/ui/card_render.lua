@@ -218,10 +218,14 @@ function CardRender.drawPlayerCard(x, y, player, isHovered, dt)
             teamColors.primary = _G.GameStateData.config.team.primaryColor or teamColors.primary
             teamColors.secondary = _G.GameStateData.config.team.secondaryColor or teamColors.secondary
         end
-        AssetManager.drawRetroPlayer(0, cy + 45, teamColors.primary, {0.9, 0.9, 0.9}, teamColors.secondary, 0, 0, true, 0, false, (player.isMyPlayer and true or player.visualProfile), 4)
+        AssetManager.drawRetroPlayer(0, cy + 42, teamColors.primary, {0.9, 0.9, 0.9}, teamColors.secondary, 0, 0, true, 0, false, (player.isMyPlayer and true or player.visualProfile), 1.35)
         
-        -- Player Name (Center Bottom Half)
-        drawShadowText(player.name:sub(1, 14), cx + 4, cy + h/2 + 8, 1, 1, 1, 1.1, "center", w - 8)
+        -- Player Name (Center Bottom Half) - shrink long names instead of wrapping them
+        local nameStr = player.name or "Player"
+        local nameScale = 1.05
+        local nameW = love.graphics.getFont():getWidth(nameStr) * nameScale
+        if nameW > (w - 10) then nameScale = nameScale * ((w - 10) / nameW) end
+        drawShadowText(nameStr, cx + 4, cy + h/2 + 8, 1, 1, 1, nameScale, "center", w - 8)
         
         -- Archetype / Rarity Subheader
         local subTag = player.archetypeTag or player.rarity or player.tierName or "PLAYER"
@@ -248,12 +252,17 @@ function CardRender.drawPlayerCard(x, y, player, isHovered, dt)
             love.graphics.setBlendMode("alpha")
 
             -- Edition corner badge
-            local badgeText = (player.rarity == "Legendary") and "👑" or ((player.edition == "Prism" or player.edition == "Franchise Player") and "🏈" or "⭐")
+            local badgeText = "ED"
+            if player.rarity == "Legendary" then badgeText = "HOF"
+            elseif player.edition == "Prism" or player.edition == "Fan Favorite" then badgeText = "PR"
+            elseif player.edition == "Chrome" or player.edition == "Juiced" then badgeText = "CH"
+            elseif player.edition == "Franchise Player" or player.edition == "Cap Relief" then badgeText = "FR"
+            elseif player.edition == "Gold Leaf" or player.edition == "Pumped" then badgeText = "GL" end
             local badgeCol  = (player.rarity == "Legendary") and {1.0, 0.84, 0.0} or ((player.edition == "Prism") and {0.0, 0.76, 1.0} or {1.0, 0.6, 0.0})
             love.graphics.setColor(badgeCol)
-            love.graphics.circle("fill", cx + w - 8, cy + h - 8, 9)
-            love.graphics.setColor(1, 1, 1, 1)
-            love.graphics.printf(badgeText, cx + w - 20, cy + h - 18, 24, "center", 0, 0.75, 0.75)
+            love.graphics.circle("fill", cx + w - 10, cy + h - 10, 10)
+            love.graphics.setColor(0, 0, 0, 1)
+            love.graphics.printf(badgeText, cx + w - 22, cy + h - 15, 24 / 0.55, "center", 0, 0.55, 0.55)
         end
     else
         -- -------------------------------------------------------------
@@ -319,6 +328,14 @@ function CardRender.drawTooltip(mx, my, card)
             table.insert(tips, { title = "FAN FAVORITE EDITION", desc = "Grants x1.5 Drive Momentum (MTM) multiplier." })
         elseif card.edition == "Franchise Player" then
             table.insert(tips, { title = "FRANCHISE PLAYER EDITION", desc = "Grants +1 Active Roster Slot limit." })
+        elseif card.edition == "Gold Leaf" then
+            table.insert(tips, { title = "GOLD LEAF EDITION", desc = "+5 Base Yards every time this player triggers." })
+        elseif card.edition == "Chrome" then
+            table.insert(tips, { title = "CHROME EDITION", desc = "+0.5 Drive Momentum (MTM) every time this player triggers." })
+        elseif card.edition == "Prism" then
+            table.insert(tips, { title = "PRISM EDITION", desc = "x1.5 Drive Momentum (MTM) on this player's bonus." })
+        elseif card.edition == "Cap Relief" then
+            table.insert(tips, { title = "CAP RELIEF EDITION", desc = "Grants +1 Active Roster Slot limit when drafted." })
         end
     end
     

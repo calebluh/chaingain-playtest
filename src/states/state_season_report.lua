@@ -50,15 +50,15 @@ function StateSeasonReport:enter(data)
     -- Pull persistent stats from SaveManager
     local sd = SaveManager.data or {}
     self.rings     = sd.superBowlRings  or 0
-    self.careerTDs = sd.touchdownCount  or 0
-    self.highYards = sd.highYards       or 0
+    self.careerTDs = sd.totalTouchdowns or 0
+    self.highYards = sd.longestPlay     or 0
 
     -- Run data
     self.runTDs       = self.data.touchdownsThisRun or 0
     self.runYards     = self.data.totalYardsGained  or 0
     self.runAnte      = self.data.anteReached       or 1
     self.runWeeks     = self.data.weeksPlayed       or 0
-    self.bestPlay     = self.data.bestPlayName      or "—"
+    self.bestPlay     = self.data.bestPlayName      or "-"
     self.bestPlayYds  = self.data.bestPlayYards     or 0
     self.won          = self.data.didWin            or false
 
@@ -127,7 +127,7 @@ function StateSeasonReport:draw()
     love.graphics.rectangle("fill", px, py, pw, 64, 12, 12)
 
     -- Title
-    local headerText = self.won and "SEASON COMPLETE — CHAMPION!" or "SEASON OVER — BETTER LUCK NEXT TIME"
+    local headerText = self.won and "SEASON COMPLETE - CHAMPION!" or "SEASON OVER - BETTER LUCK NEXT TIME"
     drawShadowText(headerText, px, py + 18, borderCol[1], borderCol[2], borderCol[3], 1.3, "center", pw)
 
     -- Grade badge (right side)
@@ -135,7 +135,7 @@ function StateSeasonReport:draw()
     love.graphics.setColor(self.gradeColor)
     love.graphics.rectangle("fill", gx, gy, 90, 90, 10, 10)
     love.graphics.setColor(0, 0, 0, 0.9)
-    love.graphics.printf(self.grade, gx, gy + 14, 90, "center", 0, 3.5, 3.5)
+    love.graphics.printf(self.grade, gx, gy + 20, 90 / 3.5, "center", 0, 3.5, 3.5)
 
     -- ── Stats columns ──────────────────────────────────────────────
     local col1x, col2x = px + 40, px + pw/2 + 20
@@ -158,7 +158,7 @@ function StateSeasonReport:draw()
     drawShadowText("Ante Reached:", col1x, rowY, 0.7, 0.75, 0.8, 0.85)
     drawShadowText(tostring(self.runAnte) .. " / 8", col1x + 220, rowY, C_GOLD[1], C_GOLD[2], C_GOLD[3], 1.0)
     drawShadowText("Super Bowl Rings:", col2x, rowY, 0.7, 0.75, 0.8, 0.85)
-    drawShadowText(string.rep("💍", math.min(self.rings, 8)), col2x + 220, rowY, C_GOLD[1], C_GOLD[2], C_GOLD[3], 1.0)
+    drawShadowText(tostring(self.rings), col2x + 220, rowY, C_GOLD[1], C_GOLD[2], C_GOLD[3], 1.0)
     rowY = rowY + 28
 
     drawShadowText("Touchdowns:", col1x, rowY, 0.7, 0.75, 0.8, 0.85)
@@ -184,7 +184,7 @@ function StateSeasonReport:draw()
     rowY = rowY + 14
 
     -- Legend status
-    local legendText = (self.rings >= 5 and "DYNASTY GOAT 🐐") or (self.rings >= 1 and "CHAMPION 🏆") or "CONTENDER"
+    local legendText = (self.rings >= 5 and "DYNASTY GOAT") or (self.rings >= 1 and "CHAMPION") or "CONTENDER"
     drawShadowText("LEGEND STATUS: " .. legendText, px, rowY, C_GOLD[1], C_GOLD[2], C_GOLD[3], 1.15, "center", pw)
 
     -- ── Back button ──────────────────────────────────────────────

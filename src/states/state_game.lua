@@ -21,6 +21,30 @@ local BlindIntro = require("src.ui.blind_intro")
 
 local StateGame = {}
 
+-- Play-call tray geometry (cards are drawn at TRAY_CARD_SCALE so the shelf, cards,
+-- footer and ticker never overlap)
+local TRAY_OPEN_Y = 325
+local TRAY_HIDDEN_Y = 545
+local TRAY_CARD_SCALE = 0.85
+local TRAY_CARD_W = 280 * TRAY_CARD_SCALE
+local TRAY_CARD_H = 160 * TRAY_CARD_SCALE
+local TRAY_CARD_GAP = 24
+local TRAY_CARD_CENTER_DY = 34 + TRAY_CARD_H / 2
+local GAME_SPEEDS = { 1.0, 1.5, 2.0, 3.0 }
+
+function StateGame.consumableRect(ci)
+    return 488 + (ci - 1) * 64, 28, 58, 42
+end
+
+function StateGame.nextGameSpeed(cur)
+    for i, s in ipairs(GAME_SPEEDS) do
+        if math.abs(s - (cur or 1.0)) < 0.01 then
+            return GAME_SPEEDS[(i % #GAME_SPEEDS) + 1]
+        end
+    end
+    return 1.0
+end
+
 local C_SLATE_CONTAINER = {0.129, 0.149, 0.192} -- #212631
 local C_BORDER_NORMAL = {0.227, 0.259, 0.322} -- #3A4252
 local C_NEON_BORDER = {0.0, 0.76, 1.0} -- #00C3FF
@@ -72,8 +96,10 @@ function StateGame:enter()
     self.show4thDownPrompt = false
     self.was4thDown = false
     self.crowdRoarTimer = 0
-    self.playbookShelfY = 545  -- start hidden (off-screen below)
-    self.targetShelfY = 545
+    self.playbookShelfY = TRAY_HIDDEN_Y  -- start hidden (off-screen below)
+    self.targetShelfY = TRAY_HIDDEN_Y
+    self.showRosterModal = false
+    self.showPlaybookModal = false
     
     FieldAnimator.startPlay("Run", 0, GameStateData.yardLine or 25, GameStateData.distance or 10, false, false)
     FieldAnimator.active = false
@@ -85,16 +111,14 @@ function StateGame:enter()
     -- Ensure visual state for play cards is initialized so draw() won't error
     do
         local N = #DeckManager.hand
-        local CARD_W = 128
-        local gap = (N > 1) and math.max(8, math.min(52, (860 - N * CARD_W) / (N - 1))) or 0
-        local startX = 480 - ((N - 1) * (CARD_W + gap)) / 2
+        local startX = 480 - ((N - 1) * (TRAY_CARD_W + TRAY_CARD_GAP)) / 2
         for i, card in ipairs(DeckManager.hand) do
-            local targetX = startX + (i - 1) * (CARD_W + gap)
-            local targetY = 430
+            local targetX = startX + (i - 1) * (TRAY_CARD_W + TRAY_CARD_GAP)
+            local targetY = TRAY_HIDDEN_Y + TRAY_CARD_CENTER_DY
             card.xOffset = card.xOffset or targetX
             card.yOffset = card.yOffset or targetY
             card.rot = card.rot or 0
-            card.scale = card.scale or 1.0
+            card.scale = card.scale or TRAY_CARD_SCALE
             card.xVelocity = card.xVelocity or 0
             card.yVelocity = card.yVelocity or 0
             card.rotVelocity = card.rotVelocity or 0
@@ -119,6 +143,9 @@ function StateGame:exit()
 end
 
 function StateGame:update(dt)
+    local speed = SettingsData.gameSpeed or 1.0
+    local sdt = dt * speed -- animation-only delta (play clock stays real-time)
+
     local CommentaryTicker = require("src.ui.commentary_ticker")
     CommentaryTicker.update(dt)
 
@@ -127,10 +154,10 @@ function StateGame:update(dt)
     if TutorialOverlay.active then return end
 
     -- TD Replay blocks all input/updates while active
-    TDReplay.update(dt)
+    TDReplay.update(sdt)
     if TDReplay.active then return end
 
-    BlindIntro.update(dt)
+    BlindIntro.update(sdt)
 
     -- Dynamic crowd roar based on StadiumPulse tier
     self.crowdRoarTimer = (self.crowdRoarTimer or 0) - dt
@@ -147,24 +174,17 @@ function StateGame:update(dt)
         end
     end
 
-    if StateManager.isOverlayOpen() or self.showPlaybookModal then return end
-    
+    if StateManager.isOverlayOpen() or self.showPlaybookModal or self.showRosterModal then return end
+
     RPOMinigame.update(dt)
     if RPOMinigame.active then return end
-    
+
     self.time = self.time + dt
     local weatherType = GameStateData.weather or "clear"
-    FxManager.update(dt, weatherType)
-    
-    if FieldAnimator.active or ScoringEvaluator.active then
-        self.targetShelfY = 540
-    else
-        self.targetShelfY = 380
-    end
-    self.playbookShelfY = PhysicsUtils.lerp(self.playbookShelfY, self.targetShelfY, 10 * dt)
-    
+    FxManager.update(sdt, weatherType)
+
     GameStateData.updatePlayClock(dt)
-    ScoringEvaluator.update(dt)
+    ScoringEvaluator.update(sdt)
     
     -- Handle Status Transitions when play animations complete
     if not ScoringEvaluator.active and not FieldAnimator.active then
@@ -192,29 +212,30 @@ function StateGame:update(dt)
                 StateManager.switch(StateShop)
             end
         elseif GameStateData.status == "GAME_LOST" or GameStateData.status == "TURNOVER" then
-            -- Save run history entry
             local runData = {
-                touchdownsThisRun = SaveManager.data and SaveManager.data.touchdownCount or 0,
-                totalYardsGained  = GameStateData.totalYardsGained or 0,
+                touchdownsThisRun = GameStateData.runTouchdowns or 0,
+                totalYardsGained  = GameStateData.runYards or 0,
                 anteReached       = GameStateData.ante or 1,
                 weeksPlayed       = GameStateData.gameWeek or 1,
-                bestPlayName      = GameStateData.lastPlayResult and GameStateData.lastPlayResult:sub(1,24) or "N/A",
-                bestPlayYards     = GameStateData.totalYardsGained or 0,
+                bestPlayName      = "Longest gain",
+                bestPlayYards     = GameStateData.longestPlayThisRun or 0,
                 didWin            = false,
             }
-            -- Append to run history (last 10)
-            local sd = SaveManager.data
-            if sd then
-                sd.runHistory = sd.runHistory or {}
-                table.insert(sd.runHistory, 1, {
-                    ante = runData.anteReached,
-                    yards = runData.totalYardsGained,
-                    date = os.date and os.date("%m/%d") or "TODAY"
-                })
-                if #sd.runHistory > 10 then
-                    table.remove(sd.runHistory, 11)
+            SaveManager.recordRunResult({
+                ante = runData.anteReached,
+                yards = runData.totalYardsGained,
+                date = os.date and os.date("%m/%d") or "TODAY",
+                win = false
+            })
+            SaveManager.clearActiveRun()
+            if _G.GAME_MODE == "roguelite" then
+                local MyPlayerProfile = require("src.data.myplayer_profile")
+                MyPlayerProfile.seasonsPlayed = (MyPlayerProfile.seasonsPlayed or 0) + 1
+                if MyPlayerProfile.seasonsPlayed >= (MyPlayerProfile.maxSeasons or 10) then
+                    MyPlayerProfile.retire()
+                else
+                    MyPlayerProfile.save()
                 end
-                SaveManager.save()
             end
             local StateSeasonReport = require("src.states.state_season_report")
             StateSeasonReport.data = runData
@@ -241,44 +262,41 @@ function StateGame:update(dt)
         and not FieldAnimator.active
         and not ScoringEvaluator.active
 
-    self.targetShelfY = shouldShowCards and 335 or 545
-    -- Smooth lerp toward target (speed=8 → opens/closes in ~0.2s)
+    self.targetShelfY = shouldShowCards and TRAY_OPEN_Y or TRAY_HIDDEN_Y
+    -- Smooth lerp toward target (opens/closes in ~0.2s)
     self.playbookShelfY = self.playbookShelfY
         + (self.targetShelfY - self.playbookShelfY) * math.min(1, dt * 8)
 
     local mx, my = love.mouse.getPosition()
     local N = #DeckManager.hand
-    local CARD_W = 280
-    local CARD_H = 160
-    local gap = 30
-    local startX = 480 - ((N - 1) * (CARD_W + gap)) / 2
-    local TRAY_BASE_Y = self.playbookShelfY + 85  -- cards float inside the shelf
-    
+    local startX = 480 - ((N - 1) * (TRAY_CARD_W + TRAY_CARD_GAP)) / 2
+    local TRAY_BASE_Y = self.playbookShelfY + TRAY_CARD_CENTER_DY  -- cards float inside the shelf
+
     for i, card in ipairs(DeckManager.hand) do
-        local targetX = startX + (i - 1) * (CARD_W + gap)
+        local targetX = startX + (i - 1) * (TRAY_CARD_W + TRAY_CARD_GAP)
         local targetY = TRAY_BASE_Y
-        
-        local isHovered = (mx >= targetX - CARD_W/2 and mx <= targetX + CARD_W/2
-            and my >= targetY - CARD_H/2 and my <= targetY + CARD_H/2)
+
+        local isHovered = shouldShowCards and (mx >= targetX - TRAY_CARD_W/2 and mx <= targetX + TRAY_CARD_W/2
+            and my >= targetY - TRAY_CARD_H/2 and my <= targetY + TRAY_CARD_H/2)
         card.isHovered = isHovered
-        
+
         if card.update then card:update(dt, isHovered, mx - targetX) end
-        
+
         if i == self.selectedPlayIndex then
-            targetY = TRAY_BASE_Y - 20
+            targetY = TRAY_BASE_Y - 14
         elseif isHovered then
-            targetY = TRAY_BASE_Y - 10
+            targetY = TRAY_BASE_Y - 7
         end
-        
+
         card.xOffset = card.xOffset or targetX
         card.yOffset = card.yOffset or targetY
-        card.scale = card.scale or 1.0
-        
+        card.scale = card.scale or TRAY_CARD_SCALE
+
         card.xVelocity = card.xVelocity or 0
         card.yVelocity = card.yVelocity or 0
         card.scaleVelocity = card.scaleVelocity or 0
-        
-        local targetScale = (i == self.selectedPlayIndex) and 1.05 or 1.0
+
+        local targetScale = (i == self.selectedPlayIndex) and (TRAY_CARD_SCALE * 1.06) or TRAY_CARD_SCALE
         
         card.xOffset, card.xVelocity = PhysicsUtils.spring(card.xOffset, targetX, card.xVelocity, dt, 6, 0.9, 0)
         card.yOffset, card.yVelocity = PhysicsUtils.spring(card.yOffset, targetY, card.yVelocity, dt, 6, 0.9, 0)
@@ -311,9 +329,28 @@ function StateGame:draw()
         love.graphics.setLineWidth(2)
         love.graphics.line(0, self.playbookShelfY + 2, 960, self.playbookShelfY + 2)
         love.graphics.setLineWidth(1)
-        -- Subtle tray label
-        love.graphics.setColor(0.3, 0.35, 0.45, 0.6)
-        love.graphics.printf("PLAYBOOK", 0, self.playbookShelfY + 5, 960, "center", 0, 0.72, 0.72)
+
+        -- Tray header row: defensive tell (left) + roster / playbook buttons (right)
+        local hy = self.playbookShelfY + 6
+        if DefenseManager.currentPlay then
+            drawShadowText("TELL:", 16, hy + 4, 1, 0.84, 0, 0.8)
+            drawShadowText(DefenseManager.currentPlay.hint, 54, hy + 4, 0.8, 1, 0.8, 0.8, "left", 580)
+        end
+        local isRosterHover = checkHover(645, hy, 145, 22)
+        love.graphics.setColor(isRosterHover and {0.0, 0.76, 1.0} or {0.129, 0.149, 0.192})
+        love.graphics.rectangle("fill", 645, hy, 145, 22, 6, 6)
+        love.graphics.setColor(C_NEON_BORDER)
+        love.graphics.setLineWidth(1.5)
+        love.graphics.rectangle("line", 645, hy, 145, 22, 6, 6)
+        drawShadowText("VIEW ROSTER", 645, hy + 5, 1, 1, 1, 0.8, "center", 145)
+
+        local isPlaybookHover = checkHover(800, hy, 145, 22)
+        love.graphics.setColor(isPlaybookHover and {0.0, 0.76, 1.0} or {0.129, 0.149, 0.192})
+        love.graphics.rectangle("fill", 800, hy, 145, 22, 6, 6)
+        love.graphics.setColor(C_NEON_BORDER)
+        love.graphics.rectangle("line", 800, hy, 145, 22, 6, 6)
+        love.graphics.setLineWidth(1)
+        drawShadowText(string.format("PLAYBOOK (%d/%d)", #DeckManager.drawPile, #DeckManager.playbook), 800, hy + 5, 1, 1, 1, 0.8, "center", 145)
     end
 
     local previewChips = 0
@@ -418,66 +455,85 @@ function StateGame:draw()
     
     drawShadowText(string.format("x%.1f MTM", previewMult), 358, panelY + 18, 1, 1, 1, 1.1, "center", 104)
     if isFire then
-        drawShadowText("🔥 ON FIRE!", 358, panelY + 36, 1.0, 0.84, 0.0, 0.75, "center", 104)
+        drawShadowText("ON FIRE!", 358, panelY + 36, 1.0, 0.84, 0.0, 0.75, "center", 104)
     elseif isHeat then
-        drawShadowText("⚡ HEATING UP", 358, panelY + 36, 1.0, 0.8, 0.3, 0.75, "center", 104)
+        drawShadowText("HEATING UP", 358, panelY + 36, 1.0, 0.8, 0.3, 0.75, "center", 104)
     else
-        drawShadowText(string.format("x%.1f MTM", previewMult), 358, panelY + 36, 1, 1, 1, 0.7, "center", 104)
+        drawShadowText("MOMENTUM", 358, panelY + 36, 0.9, 0.9, 0.9, 0.65, "center", 104)
     end
 
-    -- 3. ADJUSTMENTS (Width: 140) (Moved left to fill space)
+    -- 3. ADJUSTMENTS (Width: 140)
     drawHDPanel(480, panelY, 140, 68, {1.0, 0.84, 0.0, 1})
-    drawShadowText("ADJUST", 480, panelY + 4, 1, 0.84, 0, 0.85, "center", 140)
+    drawShadowText("ADJUST  [1] [2]", 480, panelY + 4, 1, 0.84, 0, 0.78, "center", 140)
     for ci = 1, GameStateData.maxConsumables do
-        local cx = 488 + (ci - 1) * 64
-        local cy = panelY + 20
+        local cx, cy, cw, ch = StateGame.consumableRect(ci)
         local item = GameStateData.consumables[ci]
-        love.graphics.setColor(item and {0.8, 0.3, 0.1} or {0.18, 0.22, 0.28})
-        love.graphics.rectangle("fill", cx, cy, 58, 42, 6, 6)
-        love.graphics.setColor({0.3, 0.35, 0.45})
-        love.graphics.rectangle("line", cx, cy, 58, 42, 6, 6)
+        local hoverC = item and checkHover(cx, cy, cw, ch)
+        love.graphics.setColor(item and (hoverC and {1.0, 0.45, 0.15} or {0.8, 0.3, 0.1}) or {0.18, 0.22, 0.28})
+        love.graphics.rectangle("fill", cx, cy, cw, ch, 6, 6)
+        love.graphics.setColor(hoverC and {1, 0.84, 0} or {0.3, 0.35, 0.45})
+        love.graphics.rectangle("line", cx, cy, cw, ch, 6, 6)
         if item then
-            drawShadowText(item.name:sub(1, 7), cx + 2, cy + 14, 1, 1, 1, 0.75, "center", 54)
+            drawShadowText(item.name, cx + 2, cy + 5, 1, 1, 1, 0.6, "center", cw - 4)
+            drawShadowText("CLICK TO USE", cx + 2, cy + 29, 1, 0.84, 0, 0.52, "center", cw - 4)
         else
-            drawShadowText("[EMPTY]", cx + 2, cy + 24, 0.5, 0.5, 0.5, 0.75, "center", 54)
+            drawShadowText("[EMPTY]", cx + 2, cy + 15, 0.5, 0.5, 0.5, 0.7, "center", cw - 4)
         end
     end
 
-    -- 4. SCORE & CLOCK BOTTOM FOOTER
-    -- White/Grey Bar Background
+    -- 4. DRIVE STATUS (Width: 212)
+    drawHDPanel(628, panelY, 212, 68, {0.0, 0.76, 1.0, 1})
+    local weekStr = string.format("WEEK %d/4   -   SEASON %d", GameStateData.gameWeek or 1, GameStateData.ante or 1)
+    if GameStateData.isEndless then weekStr = string.format("ENDLESS   -   SEASON %d", GameStateData.ante or 1) end
+    drawShadowText(weekStr, 628, panelY + 5, 0.75, 0.8, 0.9, 0.72, "center", 212)
+    drawShadowText(string.format("DRIVES %d/%d", GameStateData.drivesRemaining or 0, GameStateData.maxDrives or 3), 636, panelY + 24, 1, 1, 1, 0.9)
+    drawShadowText(string.format("AUDIBLES %d", GameStateData.audiblesRemaining or 0), 636, panelY + 44, 0.0, 0.76, 1.0, 0.9)
+    drawShadowText(string.format("$%d", GameStateData.capCash or 0), 744, panelY + 24, 0.3, 0.9, 0.4, 1.0, "right", 88)
+    local chain = ScoringEvaluator.chainCombo or 0
+    if chain >= 2 then
+        local cb = ScoringEvaluator.getChainBonus and ScoringEvaluator.getChainBonus() or 0
+        local pulseC = 0.8 + 0.2 * math.sin(self.time * 6)
+        local chainStr = string.format("CHAIN x%d", chain)
+        if cb > 0 then chainStr = chainStr .. string.format(" +%.1f", cb) end
+        drawShadowText(chainStr, 744, panelY + 44, 1.0, 0.84 * pulseC, 0.0, 0.9, "right", 88)
+    else
+        drawShadowText("CHAIN --", 744, panelY + 44, 0.5, 0.55, 0.65, 0.9, "right", 88)
+    end
+
+    -- 5. SPEED TOGGLE + PAUSE BUTTON
+    local hoverSpeed = checkHover(848, panelY, 36, 68)
+    drawHDPanel(848, panelY, 36, 68, hoverSpeed and {1.0, 0.84, 0.0, 1} or {0.3, 0.35, 0.45, 1})
+    drawShadowText("SPD", 848, panelY + 10, 0.8, 0.8, 0.8, 0.7, "center", 36)
+    drawShadowText(string.format("%.1fx", SettingsData.gameSpeed or 1.0), 848, panelY + 34, 1, 0.84, 0, 0.85, "center", 36)
+
+    local hoverPause = checkHover(890, panelY, 36, 68)
+    drawHDPanel(890, panelY, 36, 68, hoverPause and {1.0, 0.84, 0.0, 1} or {0.3, 0.35, 0.45, 1})
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.rectangle("fill", 901, panelY + 16, 5, 20, 1, 1)
+    love.graphics.rectangle("fill", 910, panelY + 16, 5, 20, 1, 1)
+    drawShadowText("MENU", 890, panelY + 44, 0.8, 0.8, 0.8, 0.62, "center", 36)
+
+    -- 6. SCORE & CLOCK FOOTER (y 498..520; the ticker owns 520..540)
     love.graphics.setColor(0.9, 0.9, 0.9, 1)
-    love.graphics.rectangle("fill", 0, 505, 960, 35)
-    
-    -- Bottom Footer Team Backgrounds
-    love.graphics.setColor(0.06, 0.24, 0.15) -- Home Team Color (Eagles-esque)
-    love.graphics.rectangle("fill", 150, 505, 120, 35)
-    love.graphics.setColor(0.12, 0.18, 0.3) -- Away Team Color
-    love.graphics.rectangle("fill", 450, 505, 120, 35)
-    
-    -- Footer Scores
-    drawShadowText("CG", 160, 513, 1, 1, 1, 1.2)
-    drawShadowText(tostring(GameStateData.currentPoints), 235, 513, 1, 1, 1, 1.2)
-    
-    drawShadowText("OPP", 460, 513, 1, 1, 1, 1.2)
-    drawShadowText(tostring(GameStateData.targetPoints), 535, 513, 1, 1, 1, 1.2)
-    
-    -- Footer Clock
-    local clockSecs = math.max(0, math.ceil(GameStateData.playClock))
-    local clockStr = string.format("4th  0:%02d", clockSecs)
-    drawShadowText(clockStr, 650, 513, 0.1, 0.1, 0.1, 1.2)
-    
-    -- Footer Down & Distance
+    love.graphics.rectangle("fill", 0, 498, 960, 22)
+    love.graphics.setColor(0.06, 0.24, 0.15)
+    love.graphics.rectangle("fill", 150, 498, 120, 22)
+    love.graphics.setColor(0.12, 0.18, 0.3)
+    love.graphics.rectangle("fill", 450, 498, 120, 22)
+
+    drawShadowText("CG", 160, 502, 1, 1, 1, 1.05)
+    drawShadowText(tostring(GameStateData.currentPoints), 235, 502, 1, 1, 1, 1.05)
+    drawShadowText("TARGET", 456, 502, 1, 1, 1, 1.05)
+    drawShadowText(tostring(GameStateData.targetPoints), 535, 502, 1, 1, 1, 1.05)
+
+    local clockSecs = math.max(0, math.ceil(GameStateData.playClock or 0))
+    local ckR, ckG, ckB = 0.1, 0.1, 0.1
+    if clockSecs <= 5 and GameStateData.status == "PLAYING" then ckR, ckG, ckB = 0.85, 0.1, 0.1 end
+    drawShadowText(string.format("PLAY CLOCK :%02d", clockSecs), 640, 502, ckR, ckG, ckB, 1.05)
+
     local downSuffix = {"st", "nd", "rd", "th"}
     local ddStr = GameStateData.down .. downSuffix[math.min(4, GameStateData.down)] .. " & " .. GameStateData.distance
-    drawShadowText(ddStr, 800, 513, 0.1, 0.1, 0.1, 1.2)
-
-
-    -- 6. SPEED TOGGLE (Width: 36)
-    local hoverSpeed = checkHover(927, panelY, 36, 68)
-    local speedStr = string.format("%.0fx", SettingsData.gameSpeed or 1.0)
-    drawHDPanel(927, panelY, 36, 68, hoverSpeed and {1.0, 0.84, 0.0, 1} or {0.3, 0.35, 0.45, 1})
-    drawShadowText("0", 927, panelY + 12, 1, 0.84, 0, 0.9, "center", 36)
-    drawShadowText(speedStr, 927, panelY + 38, 1, 1, 1, 0.9, "center", 36)
+    drawShadowText(ddStr, 840, 502, 0.1, 0.1, 0.1, 1.05)
 
     -- Progress Bar (Turf Field + Team Branded End Zones)
     local activeTeam = GameStateData.config and GameStateData.config.team
@@ -545,22 +601,23 @@ function StateGame:draw()
     -- Play Cards (Wide Madden-style panels)
     self.hoveredPlayCard = nil
     local mx, my = love.mouse.getPosition()
-    local CARD_W_DRAW = 280
-    local CARD_H_DRAW = 160
+    local trayVisible = self.playbookShelfY < 538
     for i, card in ipairs(DeckManager.hand) do
-        local isHover = mx >= card.xOffset - CARD_W_DRAW/2 and mx <= card.xOffset + CARD_W_DRAW/2
-            and my >= card.yOffset - CARD_H_DRAW/2 and my <= card.yOffset + CARD_H_DRAW/2
-        if isHover then
-            self.hoveredPlayCard = card
+        if card.xOffset and card.yOffset then
+            local isHover = trayVisible and mx >= card.xOffset - TRAY_CARD_W/2 and mx <= card.xOffset + TRAY_CARD_W/2
+                and my >= card.yOffset - TRAY_CARD_H/2 and my <= card.yOffset + TRAY_CARD_H/2
+            if isHover then
+                self.hoveredPlayCard = card
+            end
+
+            love.graphics.push()
+            love.graphics.translate(card.xOffset, card.yOffset)
+            love.graphics.scale(card.scale or TRAY_CARD_SCALE, card.scale or TRAY_CARD_SCALE)
+
+            CardRender.drawPlayCard(0, 0, card, i == self.selectedPlayIndex, self.time)
+
+            love.graphics.pop()
         end
-        
-        love.graphics.push()
-        love.graphics.translate(card.xOffset, card.yOffset)
-        love.graphics.scale(card.scale or 1.0, card.scale or 1.0)
-        
-        CardRender.drawPlayCard(0, 0, card, i == self.selectedPlayIndex, self.time)
-        
-        love.graphics.pop()
     end
 
     -- 1st/2nd/3rd Down Call Play Button (if card selected)
@@ -607,37 +664,8 @@ function StateGame:draw()
     -- Status Banners & Navigation (slide with tray so they hide during play animation)
     if GameStateData.status == "PLAYING" then
         local trayOpen = self.playbookShelfY < 520
-        -- Defensive tell and controls hint — only show when tray is visible
-        if trayOpen then
-            local hintY = self.playbookShelfY + 150
-            if DefenseManager.currentPlay then
-                drawShadowText("DEFENSIVE TELL: " .. DefenseManager.currentPlay.hint, 20, hintY, 0.8, 1, 0.8, 1.1)
-                hintY = hintY + 17
-            end
-            drawShadowText("[Click/Drag]: Call Play | [Right-Click]: Flip Card | [Q]: Audible | [ESC]: Pause", 20, hintY + 10, 1, 1, 1, 0.85)
-            
-            local btnY = self.playbookShelfY + 140
-            local isPlaybookHover = checkHover(800, btnY, 145, 28)
-            love.graphics.setColor(isPlaybookHover and {0.0, 0.76, 1.0} or {0.129, 0.149, 0.192})
-            love.graphics.rectangle("fill", 800, btnY, 145, 28, 6, 6)
-            love.graphics.setColor(C_NEON_BORDER)
-            love.graphics.setLineWidth(1.5)
-            love.graphics.rectangle("line", 800, btnY, 145, 28, 6, 6)
-            love.graphics.setLineWidth(1)
-            
-            local isRosterHover = checkHover(645, btnY, 145, 28)
-            love.graphics.setColor(isRosterHover and {0.0, 0.76, 1.0} or {0.129, 0.149, 0.192})
-            love.graphics.rectangle("fill", 645, btnY, 145, 28, 6, 6)
-            love.graphics.setColor(C_NEON_BORDER)
-            love.graphics.setLineWidth(1.5)
-            love.graphics.rectangle("line", 645, btnY, 145, 28, 6, 6)
-            love.graphics.setLineWidth(1)
-            drawShadowText("VIEW ROSTER", 645, btnY + 8, 1, 1, 1, 0.85, "center", 145)
-            
-            local totalCards = #DeckManager.playbook
-            local drawCount = #DeckManager.drawPile
-            local btnText = string.format("PLAYBOOK (%d/%d)", drawCount, totalCards)
-            drawShadowText(btnText, 800, btnY + 8, 1, 1, 1, 0.85, "center", 145)
+        if trayOpen and not self.selectedPlayIndex and not self.show4thDownPrompt then
+            drawShadowText("Click a card to select it, then click again or drag it onto the field to call it   |   [Q] Audible   |   [ESC] Menu", 0, self.playbookShelfY - 17, 0.9, 0.9, 0.9, 0.72, "center", 960)
         end
     elseif GameStateData.status == "TOUCHDOWN" then
         drawShadowText("DRIVE COMPLETED! PRESS [SPACE] TO VISIT FRONT OFFICE SHOP", 480, 290, 1, 0.84, 0, 1.3, "center", 920)
@@ -794,11 +822,14 @@ function StateGame:draw()
     local CommentaryTicker = require("src.ui.commentary_ticker")
     CommentaryTicker.draw()
 
+    if not self.showRosterModal and not self.showPlaybookModal then
+        BlindIntro.draw()
+    end
+
     local TutorialOverlay = require("src.ui.tutorial_overlay")
     TutorialOverlay.draw()
 
-    -- TD Replay and Blind Intro overlays (drawn last, on top of everything)
-    BlindIntro.draw()
+    -- TD Replay overlay (drawn last, on top of everything)
     TDReplay.draw()
 
     -- Run Won Prompt Overlay
@@ -856,26 +887,27 @@ function StateGame:mousepressed(x, y, button, istouch, presses)
         return
     end
 
+    if button == 1 and checkHover(890, 8, 36, 68) and not StateManager.isOverlayOpen() then
+        local PauseOverlay = require("src.ui.pause_overlay")
+        StateManager.openOverlay(PauseOverlay)
+        SoundManager.playSFX("click")
+        return
+    end
+    if button == 1 and checkHover(848, 8, 36, 68) and not StateManager.isOverlayOpen() then
+        SettingsData.gameSpeed = StateGame.nextGameSpeed(SettingsData.gameSpeed or 1.0)
+        SoundManager.playSFX("click")
+        return
+    end
+
     if GameStateData.status == "PLAYING" and not StateManager.isOverlayOpen() then
-        if button == 1 and checkHover(886, 8, 36, 68) then
-            local currentSpeed = SettingsData.gameSpeed or 1.0
-            SettingsData.gameSpeed = (currentSpeed == 1.0) and 2.0 or ((currentSpeed == 2.0) and 4.0 or 1.0)
-            SoundManager.playSFX("click")
-            return
-        end
-        if button == 1 and checkHover(925, 8, 23, 68) then
-            local PauseOverlay = require("src.ui.pause_overlay")
-            StateManager.openOverlay(PauseOverlay)
-            SoundManager.playSFX("click")
-            return
-        end
-        local btnY = self.playbookShelfY + 140
-        if button == 1 and checkHover(800, btnY, 145, 28) then
+        local trayOpen = self.playbookShelfY < 520
+        local hy = self.playbookShelfY + 6
+        if button == 1 and trayOpen and checkHover(800, hy, 145, 22) then
             self.showPlaybookModal = true
             SoundManager.playSFX("click")
             return
         end
-        if button == 1 and checkHover(645, btnY, 145, 28) then
+        if button == 1 and trayOpen and checkHover(645, hy, 145, 22) then
             self.showRosterModal = true
             SoundManager.playSFX("click")
             return
@@ -906,9 +938,8 @@ function StateGame:mousepressed(x, y, button, istouch, presses)
             end
             
             for ci = 1, GameStateData.maxConsumables do
-                local cx = 610 + (ci - 1) * 58
-                local cy = 8 + 20
-                if checkHover(cx, cy, 52, 42) and GameStateData.consumables[ci] then
+                local cx, cy, cw, ch = StateGame.consumableRect(ci)
+                if checkHover(cx, cy, cw, ch) and GameStateData.consumables[ci] then
                     local msg = GameStateData.useConsumable(ci)
                     SoundManager.playSFX("coin")
                     FxManager.addFloatingText(msg, 480, 250, 1, 0.84, 0, 1.3)
@@ -917,10 +948,12 @@ function StateGame:mousepressed(x, y, button, istouch, presses)
             end
 
             local clickedCardIdx = nil
-            for i, c in ipairs(DeckManager.hand) do
-                if checkHover(c.xOffset - 140, c.yOffset - 80, 280, 160) then
-                    clickedCardIdx = i
-                    break
+            if trayOpen then
+                for i, c in ipairs(DeckManager.hand) do
+                    if c.xOffset and c.yOffset and checkHover(c.xOffset - TRAY_CARD_W / 2, c.yOffset - TRAY_CARD_H / 2, TRAY_CARD_W, TRAY_CARD_H) then
+                        clickedCardIdx = i
+                        break
+                    end
                 end
             end
             
@@ -956,8 +989,8 @@ function StateGame:mousereleased(x, y, button, istouch, presses)
             dragDist = math.sqrt(dx*dx + dy*dy)
         end
         
-        -- Drag card above the tray boundary (Y=335) to call the play
-        if y < 320 then
+        -- Drag card above the tray boundary to call the play
+        if y < TRAY_OPEN_Y - 12 then
             self.selectedPlayIndex = self.draggingCardIndex
             self:callPlay()
         elseif dragDist < 8 and not self.justSelectedThisClick and self.draggingCardIndex == self.selectedPlayIndex then
@@ -1036,7 +1069,16 @@ function StateGame:dealSpecialTeams(mode)
         table.insert(DeckManager.hand, puntCard)
         table.insert(DeckManager.hand, fakePuntCard)
     end
-    
+
+    local N = #DeckManager.hand
+    local startX = 480 - ((N - 1) * (TRAY_CARD_W + TRAY_CARD_GAP)) / 2
+    for i, card in ipairs(DeckManager.hand) do
+        card.xOffset = startX + (i - 1) * (TRAY_CARD_W + TRAY_CARD_GAP)
+        card.yOffset = TRAY_HIDDEN_Y + TRAY_CARD_CENTER_DY
+        card.scale = TRAY_CARD_SCALE
+        card.xVelocity, card.yVelocity, card.scaleVelocity = 0, 0, 0
+    end
+
     self.selectedPlayIndex = nil
 end
 
@@ -1104,7 +1146,23 @@ function StateGame:keypressed(key)
             end
             SoundManager.playSFX("click")
         elseif key == "return" or key == "space" or key == "enter" then
-            self:callPlay()
+            if self.show4thDownPrompt then
+                self.show4thDownPrompt = false
+                SoundManager.playSFX("click")
+            elseif self.selectedPlayIndex then
+                self:callPlay()
+            elseif #DeckManager.hand > 0 then
+                self.selectedPlayIndex = 1
+                SoundManager.playSFX("click")
+            end
+        elseif key == "k" and self.show4thDownPrompt and GameStateData.yardLine >= 65 then
+            self.show4thDownPrompt = false
+            SoundManager.playSFX("click")
+            self:dealSpecialTeams("Kick")
+        elseif key == "p" and self.show4thDownPrompt then
+            self.show4thDownPrompt = false
+            SoundManager.playSFX("click")
+            self:dealSpecialTeams("Punt")
         elseif key == "q" then
             if self.selectedPlayIndex and GameStateData.audiblesRemaining > 0 and #DeckManager.hand > 0 then
                 SoundManager.playSFX("click")
@@ -1127,26 +1185,21 @@ function StateGame:keypressed(key)
             
             -- Transition to Season Report as a win
             local runData = {
-                touchdownsThisRun = SaveManager.data and SaveManager.data.touchdownCount or 0,
-                totalYardsGained  = GameStateData.totalYardsGained or 0,
+                touchdownsThisRun = GameStateData.runTouchdowns or 0,
+                totalYardsGained  = GameStateData.runYards or 0,
                 anteReached       = GameStateData.ante or 1,
                 weeksPlayed       = GameStateData.gameWeek or 1,
-                bestPlayName      = GameStateData.lastPlayResult and GameStateData.lastPlayResult:sub(1,24) or "N/A",
-                bestPlayYards     = GameStateData.totalYardsGained or 0,
+                bestPlayName      = "Longest gain",
+                bestPlayYards     = GameStateData.longestPlayThisRun or 0,
                 didWin            = true,
             }
-            local sd = SaveManager.data
-            if sd then
-                sd.runHistory = sd.runHistory or {}
-                table.insert(sd.runHistory, 1, {
-                    ante = runData.anteReached,
-                    yards = runData.totalYardsGained,
-                    date = os.date and os.date("%m/%d") or "TODAY",
-                    win = true
-                })
-                if #sd.runHistory > 10 then table.remove(sd.runHistory, 11) end
-                SaveManager.save()
-            end
+            SaveManager.recordRunResult({
+                ante = runData.anteReached,
+                yards = runData.totalYardsGained,
+                date = os.date and os.date("%m/%d") or "TODAY",
+                win = true
+            })
+            SaveManager.clearActiveRun()
             local StateSeasonReport = require("src.states.state_season_report")
             StateSeasonReport.data = runData
             StateManager.switch(StateSeasonReport)

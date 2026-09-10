@@ -112,14 +112,23 @@ function AssetManager.getImage(relativePath, filterMode)
     return false
 end
 
+-- Fonts are rasterized at the window's render scale so they stay crisp when the
+-- 960x540 logical canvas is upscaled. main.lua calls invalidateFonts() on resize.
 function AssetManager.getFont(size)
     size = size or 14
-    if fontCache[size] then
-        return fontCache[size]
+    local scale = _G.RENDER_SCALE or 1
+    local key = size .. ":" .. tostring(scale)
+    if fontCache[key] then
+        return fontCache[key]
     end
-    local font = love.graphics.newFont(size)
-    fontCache[size] = font
+    local ok, font = pcall(love.graphics.newFont, size, "normal", scale)
+    if not ok or not font then font = love.graphics.newFont(size) end
+    fontCache[key] = font
     return font
+end
+
+function AssetManager.invalidateFonts()
+    fontCache = {}
 end
 
 function AssetManager.drawPlayCardArt(x, y, w, h, playName, playType)
@@ -201,9 +210,10 @@ function AssetManager.drawPlayCardArt(x, y, w, h, playName, playType)
         
         -- Sleek Playbook Monogram Tag
         love.graphics.setColor(1, 1, 1, 0.25)
-        local font = AssetManager.getFont(9)
-        love.graphics.setFont(font)
+        local prevFont = love.graphics.getFont()
+        love.graphics.setFont(AssetManager.getFont(9))
         love.graphics.printf(playName:upper(), 4, h - 14, w - 8, "center")
+        love.graphics.setFont(prevFont)
     end
     
     love.graphics.pop()
@@ -257,9 +267,10 @@ function AssetManager.drawPlayerPortrait(x, y, w, h, playerName, position, isSta
             love.graphics.setColor(0, 0, 0, 0.5)
             love.graphics.rectangle("fill", 4, h - 22, w - 8, 18, 3, 3)
             love.graphics.setColor(0.0, 0.76, 1.0)
-            local font = AssetManager.getFont(10)
-            love.graphics.setFont(font)
+            local prevFont = love.graphics.getFont()
+            love.graphics.setFont(AssetManager.getFont(10))
             love.graphics.printf(playerName:upper(), 4, h - 19, w - 8, "center")
+            love.graphics.setFont(prevFont)
         else
             -- Balatro HD Roster Vector Silhouette
             if isStar then
@@ -288,9 +299,10 @@ function AssetManager.drawPlayerPortrait(x, y, w, h, playerName, position, isSta
             love.graphics.setColor(0, 0, 0, 0.7)
             love.graphics.rectangle("fill", 4, 4, 34, 18, 4, 4)
             love.graphics.setColor(isStar and {1.0, 0.84, 0.0} or {0.0, 0.76, 1.0})
-            local font = AssetManager.getFont(10)
-            love.graphics.setFont(font)
+            local prevFont = love.graphics.getFont()
+            love.graphics.setFont(AssetManager.getFont(10))
             love.graphics.printf(position, 4, 7, 34, "center")
+            love.graphics.setFont(prevFont)
         end
     end
     
@@ -328,19 +340,130 @@ function AssetManager.drawBlindIcon(x, y, radius, blindName, isBoss)
 end
 
 
--- ─── Full-Body Retro Player Renderer ────────────────────────────
--- Fully customizable sprite with pixel accessories & animations
+-- ─── Retro Pixel Player Renderer ────────────────────────────────
+-- Retro Bowl-style figure: square helmet, boxy shoulder pads, short legs, flat colors,
+-- drawn on a 1-unit pixel grid (1 unit = scaleOverride * 1.7 logical px).
+-- Origin is the waist. Helmet crown is at -16, cleats end at +8.
+
+local function resolveSkin(profile, PVP)
+    local skinColor = {0.85, 0.65, 0.45}
+    if profile then
+        if profile.skinTone then skinColor = PVP.skinTones[profile.skinTone] or skinColor
+        elseif profile.getSkinColor then skinColor = profile.getSkinColor() end
+    end
+    return skinColor
+end
+
+local function resolveVisor(profile, time)
+    if not profile then return nil end
+    if profile.visor == "dark" then return {0.08, 0.08, 0.1, 0.95}
+    elseif profile.visor == "gold_mirror" then return {1.0, 0.8, 0.0, 0.85}
+    elseif profile.visor == "iridescent" then
+        local t = time or 0
+        return {0.5 + 0.5 * math.sin(t * 2), 0.5 + 0.5 * math.sin(t * 2 + 2.1), 0.5 + 0.5 * math.sin(t * 2 + 4.2), 0.8}
+    end
+    return nil -- clear
+end
+
+-- Draw a list of {x, y, w, h, color} rects with a 1-unit dark silhouette outline.
+local function drawPixelRects(rects, outlineAlpha)
+    if outlineAlpha and outlineAlpha > 0 then
+        love.graphics.setColor(0.04, 0.05, 0.08, outlineAlpha)
+        for _, r in ipairs(rects) do
+            if not r.noOutline then
+                love.graphics.rectangle("fill", r[1] - 1, r[2] - 1, r[3] + 2, r[4] + 2)
+            end
+        end
+    end
+    for _, r in ipairs(rects) do
+        local c = r[5]
+        love.graphics.setColor(c[1], c[2], c[3], c[4] or 1)
+        love.graphics.rectangle("fill", r[1], r[2], r[3], r[4])
+    end
+end
+
+-- Helmet + face (front) or helmet back. ox/oy offset the head in grid units.
+local function emitHead(px, ox, oy, facingDown, helmetColor, stripeColor, skinColor, visorColor, profile)
+    local fm = (profile and profile.facemask) or 2
+    local maskColor = (profile and profile.maskColor) or {0.82, 0.82, 0.86}
+    local dark = {0.08, 0.08, 0.1}
+
+    -- Hair peeking out from under the helmet
+    if profile and profile.hairStyle and profile.hairStyle ~= "none" then
+        local hc = profile.hairColor or {0.1, 0.1, 0.1}
+        if profile.hairStyle == "afro" then
+            -- rim of hair around the helmet edge
+            px(ox - 4, oy - 17, 8, 1, hc)
+            px(ox - 5, oy - 16, 1, 8, hc); px(ox + 4, oy - 16, 1, 8, hc)
+            px(ox - 6, oy - 14, 1, 5, hc); px(ox + 5, oy - 14, 1, 5, hc)
+            px(ox - 5, oy - 9, 3, 2, hc); px(ox + 2, oy - 9, 3, 2, hc)
+        elseif profile.hairStyle == "dreads" or profile.hairStyle == "braids" then
+            px(ox - 5, oy - 11, 1, 5, hc); px(ox + 4, oy - 11, 1, 5, hc)
+            px(ox - 4, oy - 9, 1, 3, hc); px(ox + 3, oy - 9, 1, 3, hc)
+        elseif profile.hairStyle == "mullet" then
+            px(ox - 4, oy - 9, 8, 3, hc)
+        elseif profile.hairStyle == "short" then
+            px(ox - 4, oy - 9, 8, 1, hc)
+        end
+    end
+
+    -- Helmet shell (rounded crown)
+    px(ox - 3, oy - 16, 6, 1, helmetColor)
+    px(ox - 4, oy - 15, 8, 7, helmetColor)
+    -- shell shading on the right side
+    px(ox + 3, oy - 14, 1, 5, {helmetColor[1] * 0.75, helmetColor[2] * 0.75, helmetColor[3] * 0.75})
+    -- center stripe
+    px(ox - 1, oy - 16, 2, 6, stripeColor)
+
+    if facingDown then
+        -- Face opening
+        px(ox - 3, oy - 12, 6, 4, skinColor)
+        -- Eyes
+        px(ox - 2, oy - 11, 1, 1, dark)
+        px(ox + 1, oy - 11, 1, 1, dark)
+        -- Eye black
+        if profile and profile.eyeBlack and profile.eyeBlack ~= "clean" then
+            px(ox - 3, oy - 10, 2, 1, dark); px(ox + 1, oy - 10, 2, 1, dark)
+        end
+        -- Visor band over the eyes
+        if visorColor then px(ox - 3, oy - 12, 6, 2, visorColor) end
+        -- Facemask
+        if fm == 1 then
+            px(ox - 4, oy - 9, 8, 1, maskColor)
+        elseif fm == 2 then
+            px(ox - 4, oy - 10, 8, 1, maskColor); px(ox - 4, oy - 8, 8, 1, maskColor)
+        elseif fm == 3 then
+            px(ox - 4, oy - 10, 8, 1, maskColor); px(ox - 4, oy - 9, 8, 1, maskColor); px(ox - 4, oy - 8, 8, 1, maskColor)
+        elseif fm == 4 then
+            px(ox - 4, oy - 10, 8, 1, maskColor); px(ox - 4, oy - 8, 8, 1, maskColor)
+            px(ox - 2, oy - 12, 1, 5, maskColor); px(ox + 1, oy - 12, 1, 5, maskColor)
+        elseif fm == 5 then
+            px(ox - 4, oy - 9, 8, 1, maskColor); px(ox - 1, oy - 12, 2, 4, maskColor)
+        else
+            px(ox - 4, oy - 10, 8, 3, {0.14, 0.14, 0.18}); px(ox - 3, oy - 9, 6, 1, maskColor)
+        end
+        -- Earrings
+        local earCount = (profile and profile.earrings) or 0
+        if earCount > 0 then
+            px(ox - 5, oy - 10, 1, 1, {1.0, 0.84, 0.0})
+            if earCount > 1 then px(ox + 4, oy - 10, 1, 1, {1.0, 0.84, 0.0}) end
+        end
+    else
+        -- Back of the helmet: stripe runs all the way down
+        px(ox - 1, oy - 10, 2, 2, stripeColor)
+    end
+end
+
 function AssetManager.drawRetroPlayer(x, y, jerseyColor, pantsColor, helmetColor, vx, vy, isOffense, time, isTackled, profileData, scaleOverride)
     vx = vx or 0
     vy = vy or 0
     time = time or 0
-    local speed = math.sqrt(vx*vx + vy*vy)
+    local speed = math.sqrt(vx * vx + vy * vy)
     local state = "idle"
     if isTackled then state = "tackled"
     elseif speed > 10 then state = "run"
-    elseif speed > 2 then state = "walk"
-    end
-    
+    elseif speed > 2 then state = "walk" end
+
     local PlayerVisualProfile = require("src.data.player_visual_profile")
     local profile = nil
     if type(profileData) == "table" then
@@ -348,259 +471,149 @@ function AssetManager.drawRetroPlayer(x, y, jerseyColor, pantsColor, helmetColor
     elseif profileData == true then
         profile = PlayerVisualProfile
     end
-    
-    local skinColor = {0.85, 0.65, 0.45}
-    local visorColor = {0.1, 0.1, 0.1, 0.85}
+
     jerseyColor = jerseyColor or {0.18, 0.72, 0.45}
-    pantsColor = pantsColor or {0.9, 0.9, 0.9}
+    pantsColor = pantsColor or {0.92, 0.92, 0.92}
     helmetColor = helmetColor or jerseyColor
-    
     if profile then
-        if profile.skinTone then skinColor = PlayerVisualProfile.skinTones[profile.skinTone] or skinColor
-        elseif profile.getSkinColor then skinColor = profile.getSkinColor() end
         if profile.primaryColor then jerseyColor = profile.primaryColor end
         if profile.shellColor then helmetColor = profile.shellColor end
-        
-        if profile.visor == "dark" then visorColor = {0.08, 0.08, 0.08, 0.95}
-        elseif profile.visor == "gold_mirror" then visorColor = {1.0, 0.8, 0.0, 0.85}
-        elseif profile.visor == "clear" then visorColor = {0, 0, 0, 0}
-        elseif profile.visor == "iridescent" then
-            visorColor = {0.5 + 0.5*math.sin(time*2), 0.5 + 0.5*math.sin(time*2+2.1), 0.5 + 0.5*math.sin(time*2+4.2), 0.8}
-        end
     end
-    
-    love.graphics.push()
-    love.graphics.translate(x, y)
-    local scale = (scaleOverride or 1.0) * 1.5
-    love.graphics.scale(scale, scale)
-    
-    if state == "tackled" then
-        love.graphics.rotate(math.pi / 2)
-        love.graphics.translate(0, -6)
-    end
-    
-    -- Animation Offsets
+    local skinColor = resolveSkin(profile, PlayerVisualProfile)
+    local visorColor = resolveVisor(profile, time)
+    local stripeColor = (profile and profile.stripeColor) or {0.96, 0.96, 0.96}
+    local isFacingDown = (isOffense == nil or isOffense == true)
+
+    -- Animation (whole units so the pixel grid stays crisp)
     local legOffset, armOffset, bobY = 0, 0, 0
     if state == "run" then
-        legOffset = math.sin(time * 15) * 4
-        armOffset = math.cos(time * 15) * 4
-        bobY = math.abs(math.sin(time * 15)) * -1.5
+        legOffset = math.floor(math.sin(time * 15) * 1.5 + 0.5)
+        armOffset = math.floor(math.cos(time * 15) * 1.5 + 0.5)
+        bobY = (math.sin(time * 30) > 0) and -1 or 0
     elseif state == "walk" then
-        legOffset = math.sin(time * 8) * 2
-        armOffset = math.cos(time * 8) * 2
-        bobY = math.abs(math.sin(time * 8)) * -0.5
+        legOffset = math.floor(math.sin(time * 8) + 0.5)
+        armOffset = math.floor(math.cos(time * 8) + 0.5)
     elseif state == "idle" then
-        bobY = math.sin(time * 4) * 0.5
+        bobY = (math.sin(time * 3) > 0.6) and -1 or 0
     end
-    
+
+    local scale = (scaleOverride or 1.0) * 1.7
+
+    love.graphics.push()
+    love.graphics.translate(x, y)
+    love.graphics.scale(scale, scale)
+
+    -- Ground shadow
+    love.graphics.setColor(0, 0, 0, 0.35)
+    love.graphics.ellipse("fill", 0, 8, 7, 2.5)
+
+    if state == "tackled" then
+        love.graphics.rotate(math.pi / 2)
+        love.graphics.translate(2, -4)
+    end
     love.graphics.translate(0, bobY)
-    
-    -- Shadow
-    love.graphics.setColor(0, 0, 0, 0.4)
-    love.graphics.ellipse("fill", 0, 10 - bobY, 12, 4)
-    
-    love.graphics.setLineStyle("smooth")
-    love.graphics.setLineJoin("bevel")
-    
-    local isFacingDown = (isOffense == nil or isOffense == true)
-    
-    -- LEGS & CALF SLEEVES
-    love.graphics.setColor(pantsColor)
-    love.graphics.setLineWidth(5)
-    love.graphics.line(-4, 3, -4, 8 + legOffset)
-    love.graphics.line(4, 3, 4, 8 - legOffset)
-    
-    -- Calf sleeves if active
-    if profile and profile.calfSleeves and profile.calfSleeves ~= "none" then
-        local csColor = {1, 1, 1}
-        if profile.calfSleeves == "black" then csColor = {0.1, 0.1, 0.1}
-        elseif profile.calfSleeves == "team" then csColor = jerseyColor end
-        love.graphics.setColor(csColor)
-        love.graphics.setLineWidth(5)
-        love.graphics.line(-4, 5 + legOffset*0.5, -4, 8 + legOffset)
-        love.graphics.line(4, 5 - legOffset*0.5, 4, 8 - legOffset)
+
+    local rects = {}
+    local function px(rx, ry, rw, rh, col) rects[#rects + 1] = { rx, ry, rw, rh, col } end
+
+    -- Gear colors
+    local sleeveColor = nil
+    if profile and profile.armGear and profile.armGear ~= "none" then
+        sleeveColor = (profile.armGear == "black") and {0.1, 0.1, 0.1} or ((profile.armGear == "white" or profile.armGear == "turf_tape") and {0.95, 0.95, 0.95} or jerseyColor)
     end
-    
-    -- CLEATS
-    local cleatColor = {0.1, 0.1, 0.1}
+    local gloveColor = nil
+    if profile and profile.handGear and profile.handGear ~= "none" then
+        gloveColor = {0.95, 0.95, 0.95}
+        if profile.handGearColor == "black" then gloveColor = {0.1, 0.1, 0.1}
+        elseif profile.handGearColor == "team" or profile.handGearColor == "team_primary" then gloveColor = jerseyColor
+        elseif profile.handGearColor == "team_secondary" then gloveColor = helmetColor
+        elseif profile.handGearColor == "gold" then gloveColor = {1.0, 0.84, 0.0} end
+    end
+    local sockColor = {0.95, 0.95, 0.95}
+    if profile and profile.calfSleeves and profile.calfSleeves ~= "none" then
+        if profile.calfSleeves == "black" then sockColor = {0.1, 0.1, 0.1}
+        elseif profile.calfSleeves == "team" or profile.calfSleeves == "team_primary" then sockColor = jerseyColor end
+    end
+    local cleatColor = {0.12, 0.12, 0.14}
     if profile and profile.cleats then
         if profile.cleats == "white" then cleatColor = {0.95, 0.95, 0.95}
         elseif profile.cleats == "gold" then cleatColor = {1.0, 0.84, 0.0}
         elseif profile.cleats == "team" then cleatColor = jerseyColor end
     end
-    love.graphics.setColor(cleatColor)
-    if isFacingDown then
-        love.graphics.circle("fill", -4, 9 + legOffset, 2.5)
-        love.graphics.circle("fill", 4, 9 - legOffset, 2.5)
-    else
-        love.graphics.circle("fill", -4, 8 + legOffset, 2)
-        love.graphics.circle("fill", 4, 8 - legOffset, 2)
+    local jerseyShade = {jerseyColor[1] * 0.75, jerseyColor[2] * 0.75, jerseyColor[3] * 0.75}
+
+    -- Legs (thigh in pants color, sock, cleat) - left leg swings opposite to the right
+    local function leg(lx, off)
+        px(lx, 3 + off, 3, 2, pantsColor)
+        px(lx, 5 + off, 3, 2, sockColor)
+        px(lx, 7 + off, 3, 1, cleatColor)
     end
-    
-    -- ARMS (Back layer if facing up)
+    leg(-4, legOffset)
+    leg(1, -legOffset)
+
+    -- Pants / hips
+    px(-5, 0, 10, 3, pantsColor)
+    px(-5, 0, 1, 3, {pantsColor[1] * 0.8, pantsColor[2] * 0.8, pantsColor[3] * 0.8})
+
+    -- Arms (upper sleeve in jersey color, forearm skin or sleeve gear, hand/glove)
+    local function arm(ax, off)
+        px(ax, -6 + off, 2, 2, jerseyColor)
+        px(ax, -4 + off, 2, 3, sleeveColor or skinColor)
+        px(ax, -1 + off, 2, 2, gloveColor or skinColor)
+    end
     if not isFacingDown then
-        love.graphics.setColor(skinColor)
-        love.graphics.setLineWidth(4)
-        love.graphics.line(-7, -2, -9, 4 - armOffset)
-        love.graphics.line(7, -2, 9, 4 + armOffset)
-        
-        love.graphics.setColor(jerseyColor)
-        love.graphics.line(-7, -2, -8, 1 - armOffset*0.5)
-        love.graphics.line(7, -2, 8, 1 + armOffset*0.5)
+        arm(-7, -armOffset); arm(5, armOffset)
     end
-    
-    -- TORSO / JERSEY
-    love.graphics.setColor(jerseyColor)
-    love.graphics.rectangle("fill", -7, -4, 14, 10, 3, 3)
-    
-    -- Jersey Number
+
+    -- Torso + shoulder pads
+    px(-6, -7, 12, 3, jerseyColor)    -- pads
+    px(-5, -4, 10, 4, jerseyColor)    -- chest / back
+    px(4, -7, 1, 7, jerseyShade)      -- side shading
+    if isFacingDown then
+        px(-2, -7, 4, 1, stripeColor) -- collar
+    end
+
+    if isFacingDown then
+        arm(-7, armOffset); arm(5, -armOffset)
+    end
+
+    -- Neck
+    px(-1, -8, 2, 1, skinColor)
+
+    -- Head
+    emitHead(px, 0, 0, isFacingDown, helmetColor, stripeColor, skinColor, visorColor, profile)
+
+    drawPixelRects(rects, 0.45)
+
+    -- Jersey number (front and back)
     local jNum = profile and profile.jerseyNumber
     if jNum and jNum > 0 then
-        love.graphics.setColor(1, 1, 1, 0.95)
-        local font = AssetManager.getFont(9)
-        love.graphics.setFont(font)
-        love.graphics.printf(tostring(jNum), -10, -3, 20, "center")
+        local prevFont = love.graphics.getFont()
+        love.graphics.setFont(AssetManager.getFont(9))
+        love.graphics.setColor(0.98, 0.98, 0.98, 1)
+        love.graphics.printf(tostring(jNum), -10, -6, 20 / 0.6, "center", 0, 0.6, 0.6)
+        love.graphics.setFont(prevFont)
     end
-    
-    -- ARMS (Front layer if facing down)
-    if isFacingDown then
-        love.graphics.setColor(skinColor)
-        love.graphics.setLineWidth(4)
-        love.graphics.line(-7, -2, -9, 4 - armOffset)
-        love.graphics.line(7, -2, 9, 4 + armOffset)
-        
-        -- Arm Gear (Sleeves / Turf tape / Bands)
-        if profile and profile.armGear and profile.armGear ~= "none" then
-            local agColor = (profile.armGear == "white") and {1, 1, 1} or ((profile.armGear == "black") and {0.1, 0.1, 0.1} or jerseyColor)
-            love.graphics.setColor(agColor)
-            love.graphics.line(-7, -1, -9, 3 - armOffset)
-            love.graphics.line(7, -1, 9, 3 + armOffset)
-        else
-            -- Standard short sleeves
-            love.graphics.setColor(jerseyColor)
-            love.graphics.line(-7, -2, -8, 1 - armOffset*0.5)
-            love.graphics.line(7, -2, 8, 1 + armOffset*0.5)
-        end
-        
-        -- Gloves / Hand Gear
-        if profile and profile.handGear and profile.handGear ~= "none" then
-            local gColor = {1, 1, 1}
-            if profile.handGearColor == "black" then gColor = {0.1, 0.1, 0.1}
-            elseif profile.handGearColor == "team" then gColor = jerseyColor
-            elseif profile.handGearColor == "gold" then gColor = {1.0, 0.84, 0.0} end
-            love.graphics.setColor(gColor)
-            love.graphics.circle("fill", -9, 4 - armOffset, 2)
-            love.graphics.circle("fill", 9, 4 + armOffset, 2)
-        end
-    end
-    
-    -- HAIR BEHIND HELMET
-    if profile and profile.hairStyle and profile.hairStyle ~= "none" then
-        love.graphics.setColor(profile.hairColor or {0.1, 0.1, 0.1})
-        if profile.hairStyle == "dreads" then
-            love.graphics.rectangle("fill", -6, -8, 2, 7)
-            love.graphics.rectangle("fill", -4, -6, 2, 6)
-            love.graphics.rectangle("fill", 4, -8, 2, 7)
-        elseif profile.hairStyle == "afro" then
-            love.graphics.circle("fill", 0, -11, 7)
-        elseif profile.hairStyle == "braids" then
-            love.graphics.rectangle("fill", -5, -7, 2, 8)
-            love.graphics.rectangle("fill", 3, -7, 2, 8)
-        elseif profile.hairStyle == "mullet" then
-            love.graphics.rectangle("fill", -4, -6, 8, 5)
-        end
-    end
-    
-    -- HEAD / HELMET SHELL
-    love.graphics.setColor(helmetColor)
-    love.graphics.circle("fill", 0, -10, 7.5)
-    
-    if isFacingDown then
-        -- Visor / Face Cutout
-        love.graphics.setColor(0.1, 0.1, 0.15)
-        love.graphics.rectangle("fill", -5, -12, 10, 6, 2, 2)
-        
-        -- Skin visible inside helmet
-        love.graphics.setColor(skinColor)
-        love.graphics.rectangle("fill", -4, -10, 8, 4, 1, 1)
-        
-        -- Eye Black
-        if profile and profile.eyeBlack and profile.eyeBlack ~= "clean" then
-            love.graphics.setColor(0.1, 0.1, 0.1)
-            if profile.eyeBlack == "single_bar" then
-                love.graphics.rectangle("fill", -3, -9, 6, 1)
-            elseif profile.eyeBlack == "warpaint" then
-                love.graphics.rectangle("fill", -4, -9, 3, 2)
-                love.graphics.rectangle("fill", 1, -9, 3, 2)
-            elseif profile.eyeBlack == "cross" then
-                love.graphics.rectangle("fill", -2, -10, 1, 3)
-                love.graphics.rectangle("fill", 1, -10, 1, 3)
-            end
-        end
-        
-        -- Earrings
-        local earCount = profile and profile.earrings or 0
-        if earCount > 0 then
-            love.graphics.setColor(1.0, 0.84, 0.0)
-            for ei = 1, math.min(earCount, 2) do
-                love.graphics.rectangle("fill", -6, -9 + (ei-1)*2, 1.5, 1.5)
-            end
-        end
-        
-        -- Visor tint
-        if visorColor[4] and visorColor[4] > 0 then
-            love.graphics.setColor(visorColor)
-            love.graphics.rectangle("fill", -5, -12, 10, 3.5, 1, 1)
-        end
-        
-        -- Facemask (styles 1-6)
-        local fm = profile and profile.facemask or 5
-        local maskColor = profile and profile.maskColor or {0.85, 0.85, 0.85}
-        love.graphics.setColor(maskColor)
-        love.graphics.setLineWidth(1.5)
-        if fm == 1 then
-            love.graphics.line(-5, -7, 5, -7)
-        elseif fm == 2 then
-            love.graphics.line(-5, -8, 5, -8)
-            love.graphics.line(-4, -6, 4, -6)
-        elseif fm == 3 then
-            love.graphics.line(-5, -9, 5, -9)
-            love.graphics.line(-5, -7, 5, -7)
-            love.graphics.line(-4, -5, 4, -5)
-        elseif fm == 4 then
-            love.graphics.line(-5, -9, 5, -9)
-            love.graphics.line(-5, -7, 5, -7)
-            love.graphics.line(-4, -5, 4, -5)
-            love.graphics.line(-2, -9, -2, -5)
-            love.graphics.line(2, -9, 2, -5)
-        elseif fm == 5 then
-            love.graphics.line(-5, -8, 5, -8)
-            love.graphics.line(-4, -6, 4, -6)
-            love.graphics.line(0, -11, 0, -6)
-        elseif fm == 6 then
-            love.graphics.rectangle("fill", -4, -9, 8, 4)
-            love.graphics.setColor(0, 0, 0, 0.5)
-            love.graphics.rectangle("fill", -3, -8, 6, 2)
-        end
-        
-        -- Helmet Stripe
-        love.graphics.setColor(1, 1, 1, 0.8)
-        love.graphics.line(0, -17, 0, -12)
-    else
-        -- Back of helmet stripe
-        love.graphics.setColor(1, 1, 1, 0.8)
-        love.graphics.setLineWidth(2)
-        love.graphics.line(0, -17, 0, -6)
-    end
-    
-    love.graphics.setLineWidth(1)
+
     love.graphics.pop()
 end
 
 -- ─── Modular Player Renderer ────────────────────────────────────
-function AssetManager.drawModularPlayer(x, y, scaleOverride, profile, teamColors, isOffense, time, isTackled)
+function AssetManager.drawModularPlayer(x, y, scaleOverride, profile, teamColors, isOffense, time, isTackled, vx, vy)
     local scale = scaleOverride or 1.0
-    
+
+    -- Only a real sprite sheet (small, transparent PNG) goes through the recolor shader.
+    -- Anything else (missing file, or a large portrait image) uses the procedural player.
+    local sprite = AssetManager.getImage("sprites/player_home.png", "nearest")
+    if not sprite or sprite:getWidth() > 128 or sprite:getHeight() > 128 then
+        local jColor = (teamColors and teamColors.primary) or {0.06, 0.24, 0.15}
+        local hColor = (teamColors and teamColors.secondary) or {1, 1, 1}
+        local profileData = profile
+        if profileData ~= nil and type(profileData) ~= "table" then profileData = true end
+        AssetManager.drawRetroPlayer(x, y, jColor, {0.92, 0.92, 0.92}, hColor, vx or 0, vy or 0, isOffense, time or 0, isTackled, profileData, scale * 0.42)
+        return
+    end
+
     love.graphics.push()
     love.graphics.translate(x, y)
     love.graphics.scale(scale, scale)
@@ -743,138 +756,35 @@ end
 
 
 -- ─── Bust Portrait Renderer ─────────────────────────────────────
--- Renders head/shoulders closeup for Player Editor and Lineup Editor
+-- Head + shoulders close-up in the same pixel style (Player Editor / Lineup Editor).
+-- `scale` is pixels per grid unit. The bust spans roughly -9..+9 units vertically.
 function AssetManager.drawRetroPlayerBust(x, y, jerseyColor, helmetColor, profile, scale)
     local PlayerVisualProfile = require("src.data.player_visual_profile")
     scale = scale or 6
-    
-    local skinColor = {0.85, 0.65, 0.45}
-    local visorColor = {0.7, 0.85, 1.0, 0.5}
-    local maskColor = {0.75, 0.75, 0.75}
-    
-    if profile then
-        if profile.skinTone then
-            skinColor = PlayerVisualProfile.skinTones[profile.skinTone] or skinColor
-        elseif profile.getSkinColor then
-            skinColor = profile.getSkinColor()
-        end
-        if profile.visor == "dark" then visorColor = {0.08, 0.08, 0.08, 0.95}
-        elseif profile.visor == "gold_mirror" then visorColor = {1.0, 0.8, 0.0, 0.85}
-        elseif profile.visor == "iridescent" then
-            local t = love.timer.getTime()
-            visorColor = {0.5 + 0.5*math.sin(t*2), 0.5 + 0.5*math.sin(t*2+2.1), 0.5 + 0.5*math.sin(t*2+4.2), 0.8}
-        end
-        maskColor = profile.maskColor or maskColor
-    end
-    
+    jerseyColor = jerseyColor or {0.13, 0.34, 0.13}
+    helmetColor = helmetColor or {0.07, 0.13, 0.27}
+    local skinColor = resolveSkin(profile, PlayerVisualProfile)
+    local visorColor = resolveVisor(profile, love.timer and love.timer.getTime() or 0)
+    local stripeColor = (profile and profile.stripeColor) or {0.96, 0.96, 0.96}
+
     love.graphics.push()
     love.graphics.translate(x, y)
     love.graphics.scale(scale, scale)
-    
+
+    local rects = {}
+    local function px(rx, ry, rw, rh, col) rects[#rects + 1] = { rx, ry, rw, rh, col } end
+
+    -- Shoulder pads / jersey collar
+    px(-9, 2, 18, 7, jerseyColor)
+    px(-9, 2, 18, 1, {jerseyColor[1] * 0.7, jerseyColor[2] * 0.7, jerseyColor[3] * 0.7})
+    px(-3, 2, 6, 1, stripeColor)
+    px(7, 3, 2, 6, {jerseyColor[1] * 0.75, jerseyColor[2] * 0.75, jerseyColor[3] * 0.75})
     -- Neck
-    love.graphics.setColor(skinColor)
-    love.graphics.rectangle("fill", -1, 2, 3, 3)
-    
-    -- Shoulder Pads / Jersey Collar
-    love.graphics.setColor(jerseyColor)
-    love.graphics.rectangle("fill", -6, 4, 13, 5, 1, 1)
-    love.graphics.setColor(1, 1, 1, 0.15)
-    love.graphics.rectangle("fill", -5, 4, 6, 5)
-    if helmetColor then
-        love.graphics.setColor(helmetColor)
-        love.graphics.rectangle("fill", -6, 4, 13, 2)
-    end
-    
-    -- Hair behind helmet
-    if profile and profile.hairStyle and profile.hairStyle ~= "none" then
-        love.graphics.setColor(profile.hairColor or {0.1, 0.1, 0.1})
-        if profile.hairStyle == "dreads" then
-            love.graphics.rectangle("fill", -5, -4, 2, 8)
-            love.graphics.rectangle("fill", -3, -2, 2, 7)
-        elseif profile.hairStyle == "afro" then
-            love.graphics.circle("fill", 0, -8, 6)
-        elseif profile.hairStyle == "braids" then
-            love.graphics.rectangle("fill", -5, -5, 2, 10)
-            love.graphics.rectangle("fill", -3, -4, 2, 9)
-        elseif profile.hairStyle == "mullet" then
-            love.graphics.rectangle("fill", -4, -5, 9, 2)
-            love.graphics.rectangle("fill", -5, -3, 2, 10)
-        else -- "short"
-            love.graphics.rectangle("fill", -4, -7, 9, 3)
-        end
-    end
-    
-    -- Helmet shell
-    local fm = profile and profile.facemask or 5
-    if profile and profile.helmetStyle == "vintage" then
-        love.graphics.setColor(0.55, 0.27, 0.07)
-        love.graphics.rectangle("fill", -4, -7, 9, 9, 3, 3)
-    else
-        love.graphics.setColor(helmetColor)
-        love.graphics.rectangle("fill", -4, -7, 9, 9, 2, 2)
-        love.graphics.setColor(jerseyColor)
-        love.graphics.rectangle("fill", -1, -7, 2, 9) -- Center stripe
-        love.graphics.setColor(1, 1, 1, 0.25)
-        love.graphics.rectangle("fill", -3, -7, 3, 3) -- Shine
-    end
-    
-    -- Face
-    love.graphics.setColor(skinColor)
-    love.graphics.rectangle("fill", 2, -4, 4, 5)
-    
-    -- Eye black
-    if profile and profile.eyeBlack and profile.eyeBlack ~= "clean" then
-        love.graphics.setColor(0.1, 0.1, 0.1)
-        if profile.eyeBlack == "single_bar" then
-            love.graphics.rectangle("fill", 3, -3, 3, 1)
-        elseif profile.eyeBlack == "warpaint" then
-            love.graphics.rectangle("fill", 3, -3, 3, 2)
-        elseif profile.eyeBlack == "cross" then
-            love.graphics.rectangle("fill", 4, -4, 1, 3)
-            love.graphics.rectangle("fill", 3, -3, 3, 1)
-        end
-    end
-    
-    -- Earrings
-    local earCount = profile and profile.earrings or 0
-    if earCount > 0 then
-        love.graphics.setColor(1.0, 0.84, 0.0)
-        for ei = 1, math.min(earCount, 3) do
-            love.graphics.rectangle("fill", -4, -2 + (ei - 1) * 2, 1.5, 1.5)
-        end
-    end
-    
-    -- Visor
-    love.graphics.setColor(visorColor)
-    love.graphics.rectangle("fill", 2, -5, 5, 3)
-    
-    -- Facemask
-    if not profile or profile.helmetStyle ~= "vintage" then
-        love.graphics.setColor(maskColor)
-        if fm == 1 then
-            love.graphics.rectangle("fill", 2, -1, 5, 1)
-        elseif fm == 2 then
-            love.graphics.rectangle("fill", 2, -2, 5, 1)
-            love.graphics.rectangle("fill", 2, 0, 5, 1)
-        elseif fm == 3 then
-            love.graphics.rectangle("fill", 2, -3, 5, 1)
-            love.graphics.rectangle("fill", 2, -1, 5, 1)
-            love.graphics.rectangle("fill", 2, 1, 5, 1)
-        elseif fm == 4 then
-            love.graphics.rectangle("fill", 5, -4, 2, 6)
-            love.graphics.rectangle("fill", 2, 0, 5, 1)
-            love.graphics.rectangle("fill", 2, -2, 5, 1)
-            love.graphics.rectangle("fill", 2, -4, 5, 1)
-        elseif fm == 5 then
-            love.graphics.rectangle("fill", 5, -3, 2, 4)
-            love.graphics.rectangle("fill", 2, 0, 4, 1)
-        elseif fm == 6 then
-            love.graphics.rectangle("fill", 4, -4, 3, 6)
-            love.graphics.setColor(0, 0, 0, 0.4)
-            love.graphics.rectangle("fill", 5, -3, 1, 4)
-        end
-    end
-    
+    px(-1, 0, 2, 2, skinColor)
+    -- Head (helmet top at -8)
+    emitHead(px, 0, 8, true, helmetColor, stripeColor, skinColor, visorColor, profile)
+
+    drawPixelRects(rects, 0.45)
     love.graphics.pop()
 end
 

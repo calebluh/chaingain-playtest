@@ -11,10 +11,11 @@ TutorialOverlay.charIndex = 0
 TutorialOverlay.typeTimer = 0
 
 TutorialOverlay.dialogue = {
-    { title = "HEAD COACH MADDEN", text = "WELCOME TO THE SIDELINE, COACH! Let's go over game plan basics before your first drive." },
-    { title = "CALLING PLAYS", text = "Select a Play Card from your hand. Run Plays offer safe yards, while Pass Plays build huge Momentum multipliers!" },
+    { title = "COACH GAINES", text = "WELCOME TO THE SIDELINE, COACH! Let's go over the game plan basics before your first drive." },
+    { title = "CALLING PLAYS", text = "Click a Play Card to select it, then click it again (or drag it up onto the field) to run it. Runs are safe yards; Passes build big Momentum multipliers." },
+    { title = "READ THE DEFENSE", text = "Watch the DEFENSIVE TELL under the field. Calling the counter play earns +50% Momentum, but calling into their strength gets you stuffed." },
     { title = "ROSTER SYNERGIES", text = "Your active Roster Players trigger automatically! QBs, WRs, and RBs add bonus Yards & Momentum on their plays." },
-    { title = "THE TARGET SCORE", text = "Gain yards and score Touchdowns to hit the Target Score before you run out of Drives!" },
+    { title = "THE TARGET SCORE", text = "Score Touchdowns and Field Goals to reach the Target Score before you run out of Drives. Watch the Play Clock - a delay of game costs 5 yards!" },
     { title = "FRONT OFFICE SHOP", text = "Between games, visit the Shop to buy Booster Packs, train your Roster Players, and upgrade your Playbook." },
     { title = "GAME TIME!", text = "You're ready, Coach! Press [SPACE] or click anywhere to begin your run. Good luck!" }
 }

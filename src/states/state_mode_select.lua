@@ -47,7 +47,9 @@ function StateModeSelect:enter()
     
     self.phase = "TEAM" -- "TEAM", "DECK", or "STAKE"
     self.currentPage = 1
-    
+    self.noticeText = nil
+    self.noticeTimer = 0
+
     self.time = 0
     
     local FranchiseDecks = require("src.data.franchise_decks")
@@ -66,6 +68,80 @@ end
 
 function StateModeSelect:update(dt)
     self.time = self.time + dt
+    if self.noticeTimer > 0 then
+        self.noticeTimer = self.noticeTimer - dt
+        if self.noticeTimer <= 0 then self.noticeText = nil end
+    end
+end
+
+function StateModeSelect:startRun()
+    SoundManager.playSFX("touchdown")
+
+    _G.GAME_MODE = self.selectedMode
+    _G.STAKE_TIER = self.stakes[self.selectedStakeIdx].id
+
+    local teamObj = FranchiseTeams[self.selectedTeamIdx]
+    local deckObj = self.decks[self.selectedDeckIdx]
+
+    GameStateData.init({
+        team = teamObj,
+        archetype = deckObj,
+        stakeTier = _G.STAKE_TIER
+    })
+
+    DeckManager.init(deckObj.playbookId or deckObj.id)
+    DeckManager.drawHand()
+
+    local StateGame = require("src.states.state_game")
+    StateManager.switch(StateGame)
+end
+
+function StateModeSelect:startDaily()
+    SoundManager.playSFX("touchdown")
+
+    _G.GAME_MODE = "daily"
+    _G.STAKE_TIER = "white"
+
+    -- Seed the setup (team, roster, shuffle) from today's date so everyone gets the same start
+    local dateStr = os.date("%Y%m%d")
+    math.randomseed(tonumber(dateStr))
+
+    local teamObj = FranchiseTeams[1]
+    local deckObj = self.decks[2] -- Air Raid
+
+    GameStateData.init({
+        team = teamObj,
+        archetype = deckObj,
+        stakeTier = _G.STAKE_TIER
+    })
+
+    GameStateData.dailyMutator = "hail_mary"
+    GameStateData.passBonus = 20
+    GameStateData.ignoreRedZonePenalty = true
+
+    DeckManager.init(deckObj.playbookId or deckObj.id)
+    DeckManager.drawHand()
+    math.randomseed(os.time())
+
+    local StateGame = require("src.states.state_game")
+    StateManager.switch(StateGame)
+end
+
+function StateModeSelect:tryContinue()
+    local SaveManager = require("src.engine.save_manager")
+    if SaveManager.hasActiveRun() and SaveManager.loadActiveRunIntoState(GameStateData) then
+        SoundManager.playSFX("coin")
+        if GameStateData.inShop then
+            StateManager.switch(require("src.states.state_shop"))
+        else
+            DeckManager.drawHand()
+            StateManager.switch(require("src.states.state_game"))
+        end
+        return true
+    end
+    self.noticeText = "No saved run found. Start a New Run!"
+    self.noticeTimer = 2.5
+    return false
 end
 
 function StateModeSelect:draw()
@@ -207,7 +283,11 @@ function StateModeSelect:draw()
     -- Back Button (Large bottom bar)
     love.graphics.setColor(C_BTN_ORANGE)
     love.graphics.rectangle("fill", mx + 20, actY + 45, 760, 30, 6, 6)
-    drawShadowText("Back", mx + 20, actY + 50, 1, 1, 1, 1.1, "center", 760)
+    drawShadowText("Back  [ESC]", mx + 20, actY + 50, 1, 1, 1, 1.1, "center", 760)
+
+    if self.noticeText then
+        drawShadowText(self.noticeText, 0, 8, 1, 0.84, 0, 1.0, "center", 960)
+    end
 end
 
 function StateModeSelect:drawTeamGrid(x, y, w, h)
@@ -340,7 +420,7 @@ function StateModeSelect:drawDailyGrid(x, y, w, h)
     love.graphics.setLineWidth(1)
     
     drawShadowText("ACTIVE GLOBAL MUTATOR:", x + 35, y + 95, 1, 0.84, 0, 1.1)
-    drawShadowText("🚀 OOPS ALL HAIL MARYS!", x + 35, y + 120, 1, 1, 1, 1.2)
+    drawShadowText("OOPS! ALL HAIL MARYS!", x + 35, y + 120, 1, 1, 1, 1.2)
     drawShadowText("• Playbook is pre-stacked with Deep Pass & Option plays.\n• All Pass plays gain +20 Base Yards.\n• Red Zone penalties are completely negated!", x + 35, y + 145, 0.85, 0.85, 0.85, 0.85, "left", w - 70)
 end
 
@@ -414,7 +494,6 @@ end
 
 function StateModeSelect:mousepressed(mx, my, button)
     if button ~= 1 then return end
-    print(string.format("[DEBUG] StateModeSelect.mousepressed received: mx=%s my=%s button=%s phase=%s", tostring(mx), tostring(my), tostring(button), tostring(self.phase)))
     
     local mw, mh = 800, 460
     local bmx, bmy = (960 - mw) / 2, (540 - mh) / 2 + 10
@@ -427,11 +506,17 @@ function StateModeSelect:mousepressed(mx, my, button)
     if checkHover(bmx + 460, bmy - 25, 120, 35) then
         self.activeTab = "CHALLENGES"
         self.phase = "DAILY"
+        self.selectedMode = "daily"
         SoundManager.playSFX("click")
+        return
+    elseif checkHover(bmx + 330, bmy - 25, 120, 35) then
+        SoundManager.playSFX("click")
+        self:tryContinue()
         return
     elseif checkHover(bmx + 200, bmy - 25, 120, 35) then
         self.activeTab = "NEW"
         self.phase = "TEAM"
+        if self.selectedMode == "daily" then self.selectedMode = "roguelite" end
         SoundManager.playSFX("click")
     end
     
@@ -542,58 +627,12 @@ function StateModeSelect:mousepressed(mx, my, button)
         
         -- Play Button
         if checkHover(bmx + 430, actY, 170, 35) then
-            print(string.format("[DEBUG] StateModeSelect Play clicked (phase=%s selectedMode=%s selectedTeam=%s selectedDeck=%s selectedStake=%s)", tostring(self.phase), tostring(self.selectedMode), tostring(self.selectedTeamIdx), tostring(self.selectedDeckIdx), tostring(self.selectedStakeIdx)))
-            SoundManager.playSFX("touchdown")
-            
-            _G.GAME_MODE = self.selectedMode
-            _G.STAKE_TIER = self.stakes[self.selectedStakeIdx].id
-            
-            local teamObj = FranchiseTeams[self.selectedTeamIdx]
-            local deckObj = self.decks[self.selectedDeckIdx]
-            
-            GameStateData.init({
-                team = teamObj,
-                archetype = deckObj,
-                stakeTier = _G.STAKE_TIER
-            })
-            
-            DeckManager.init(deckObj.playbookId or deckObj.id)
-            DeckManager.drawHand()
-            
-            local StateGame = require("src.states.state_game")
-            StateManager.switch(StateGame)
+            self:startRun()
             return
         end
     elseif self.phase == "DAILY" then
         if checkHover(bmx + 430, actY, 170, 35) then
-            SoundManager.playSFX("touchdown")
-            
-            _G.GAME_MODE = "daily"
-            _G.STAKE_TIER = "white"
-            
-            -- Seed based on date
-            local dateStr = os.date("%Y%m%d")
-            math.randomseed(tonumber(dateStr))
-            
-            local teamObj = FranchiseTeams[1]
-            local deckObj = self.decks[2] -- Air Raid
-            
-            GameStateData.init({
-                team = teamObj,
-                archetype = deckObj,
-                stakeTier = _G.STAKE_TIER
-            })
-            
-            -- Set up mutators
-            GameStateData.dailyMutator = "hail_mary"
-            GameStateData.passBonus = 20
-            GameStateData.ignoreRedZonePenalty = true
-            
-            DeckManager.init(deckObj.playbookId or deckObj.id)
-            DeckManager.drawHand()
-            
-            local StateGame = require("src.states.state_game")
-            StateManager.switch(StateGame)
+            self:startDaily()
             return
         end
     end
@@ -635,6 +674,32 @@ function StateModeSelect:keypressed(key)
             local StateMenu = require("src.states.state_menu")
             StateManager.switch(StateMenu)
         end
+    elseif key == "return" or key == "space" or key == "kpenter" then
+        if self.phase == "TEAM" then
+            self.phase = "DECK"
+            SoundManager.playSFX("click")
+        elseif self.phase == "DECK" then
+            self.phase = "STAKE"
+            SoundManager.playSFX("click")
+        elseif self.phase == "STAKE" then
+            self:startRun()
+        elseif self.phase == "DAILY" then
+            self:startDaily()
+        end
+    elseif key == "left" or key == "a" then
+        if self.phase == "TEAM" then self.selectedTeamIdx = math.max(1, self.selectedTeamIdx - 1); self.currentPage = math.ceil(self.selectedTeamIdx / 10)
+        elseif self.phase == "DECK" then self.selectedDeckIdx = math.max(1, self.selectedDeckIdx - 1)
+        elseif self.phase == "STAKE" then self.selectedStakeIdx = math.max(1, self.selectedStakeIdx - 1) end
+        SoundManager.playSFX("click")
+    elseif key == "right" or key == "d" then
+        if self.phase == "TEAM" then self.selectedTeamIdx = math.min(#FranchiseTeams, self.selectedTeamIdx + 1); self.currentPage = math.ceil(self.selectedTeamIdx / 10)
+        elseif self.phase == "DECK" then self.selectedDeckIdx = math.min(#self.decks, self.selectedDeckIdx + 1)
+        elseif self.phase == "STAKE" then self.selectedStakeIdx = math.min(#self.stakes, self.selectedStakeIdx + 1) end
+        SoundManager.playSFX("click")
+    elseif key == "m" then
+        if self.selectedMode == "roguelite" then self.selectedMode = "franchise"
+        elseif self.selectedMode == "franchise" then self.selectedMode = "roguelite" end
+        SoundManager.playSFX("click")
     end
 end
 

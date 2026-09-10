@@ -28,7 +28,7 @@ end
 
 function SteamManager.unlockAchievement(achId)
     if SteamManager.is_mock then
-        print("[STEAM MOCK] Achievement unlocked: " .. achId)
+        if _G.DEV_MODE then print("[STEAM MOCK] Achievement unlocked: " .. achId) end
         return
     end
     
@@ -44,7 +44,6 @@ end
 
 function SteamManager.syncCloudSave(filename, content)
     if SteamManager.is_mock then
-        print("[STEAM MOCK] Cloud save synced: " .. filename)
         return
     end
     
